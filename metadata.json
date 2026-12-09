@@ -1,0 +1,6 @@
+{
+  "name": "Draftline — Projects, Documentation, IP & Web Engineering",
+  "description": "One place where students, innovators, and businesses get practical support to build projects, validate ideas, protect intellectual property, and launch websites.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

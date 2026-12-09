@@ -1,0 +1,124 @@
+@import "tailwindcss";
+
+/*
+ * Design Tokens — Reference: https://www.armetechai.com/
+ * Verified from reference CSS variables (--color_11 through --color_19):
+ *   #FFFFFF (--color_11), #E8E6E6 (--color_12), #B4B4B4 (--color_13),
+ *   #707070 (--color_14), #000000 (--color_15), #EFA573 (--color_16),
+ *   #E15F09 (--color_17), #C45308 (--color_18), #963F06 (--color_19).
+ * Approximation note: #080808 and #141416 are used for dark-band surfaces
+ * where the reference layers dark media overlays over #000000 / #212121.
+ */
+:root {
+  --surface-light: #ffffff;
+  --surface-ash: #e8e6e6;
+  --surface-dark: #080808;
+  --surface-dark-elevated: #141416;
+  --border-light: #b4b4b4;
+  --border-subtle: rgba(0, 0, 0, 0.1);
+  --border-dark: rgba(255, 255, 255, 0.14);
+  --ink-primary: #000000;
+  --ink-muted: #707070;
+  --ink-inverse: #ffffff;
+  --accent-primary: #c45308;
+  --accent-hover: #e15f09;
+  --accent-deep: #963f06;
+  --accent-tint: #efa573;
+
+  --font-display: "Montserrat", ui-sans-serif, system-ui, sans-serif;
+  --font-body: "DM Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-body);
+    color: var(--ink-primary);
+    background-color: var(--surface-light);
+    scroll-behavior: smooth;
+    overflow-x: clip;
+  }
+
+  body {
+    overflow-x: clip;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4 {
+    font-family: var(--font-display);
+  }
+
+  input,
+  textarea,
+  [contenteditable="true"] {
+    caret-color: #86efac;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--accent-hover);
+    outline-offset: 2px;
+  }
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+.font-mono-tech {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Subtle architectural coordinate grid texture for dark canvas bands */
+.bg-engineering-grid {
+  background-image:
+    linear-gradient(to right, rgba(255, 255, 255, 0.045) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.045) 1px, transparent 1px);
+  background-size: 48px 48px;
+}
+
+/* Light technical hairline dot matrix */
+.bg-drafting-dots {
+  background-image: radial-gradient(rgba(0, 0, 0, 0.09) 1px, transparent 1px);
+  background-size: 24px 24px;
+}
+
+/* Hero staggered entrance (compositor-only, accessible without JS delay) */
+@keyframes heroEnter {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.hero-enter {
+  animation: heroEnter 0.55s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.hero-enter-delay-1 {
+  animation: heroEnter 0.55s cubic-bezier(0.16, 1, 0.3, 1) 0.08s both;
+}
+
+.hero-enter-delay-2 {
+  animation: heroEnter 0.55s cubic-bezier(0.16, 1, 0.3, 1) 0.16s both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
+  .hero-enter,
+  .hero-enter-delay-1,
+  .hero-enter-delay-2 {
+    animation: none;
+    opacity: 1;
+    transform: none;
+  }
+}

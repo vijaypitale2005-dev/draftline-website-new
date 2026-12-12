@@ -378,15 +378,58 @@ interface SessionClaims {
   exp: number;
 }
 
+type AdminRole =
+  | 'Super Admin'
+  | 'Operations Manager'
+  | 'Finance & Quotations'
+  | 'Engineering Lead'
+  | 'Support';
+
 interface AdminSessionClaims {
   jti: string;
   role: 'admin';
+  adminName?: string;
+  adminEmail?: string;
+  adminRole?: AdminRole;
   exp: number;
 }
 
 const adminSessionCredentials = new Map<string, string>();
 
 type QuotationStatus = 'none' | 'pending' | 'approved' | 'rejected' | 'paid';
+type EnquiryStage =
+  | 'New'
+  | 'Under Review'
+  | 'In Discussion'
+  | 'Quotation Pending'
+  | 'Quotation Sent'
+  | 'Converted'
+  | 'Closed';
+type QuotationStage =
+  | 'Draft'
+  | 'Sent'
+  | 'Approved'
+  | 'Awaiting Payment'
+  | 'Paid'
+  | 'Expired'
+  | 'Cancelled';
+type ProjectStatus =
+  | 'Not Started'
+  | 'Planning'
+  | 'In Progress'
+  | 'Development'
+  | 'Testing'
+  | 'Completed'
+  | 'Delivered';
+type NotificationType =
+  | 'registration'
+  | 'enquiry'
+  | 'quotation_created'
+  | 'quotation_updated'
+  | 'payment_confirmed'
+  | 'project_progress'
+  | 'project_completed'
+  | 'system';
 
 interface QuotationRecord {
   referenceId: string;
@@ -422,6 +465,63 @@ interface AdminEnquiryRecord extends QuotationRecord {
   selectedProjectId: string;
   details: Record<string, unknown>;
   confirmationEmailSentAt: string | null;
+  enquiryStage: EnquiryStage;
+  quotationStage: QuotationStage;
+  quotationValidUntil: string | null;
+  quotationDescription: string;
+  razorpayPaymentLinkId: string | null;
+  razorpayPaymentLinkUrl: string | null;
+}
+
+interface ProjectUpdateEntry {
+  id: string;
+  message: string;
+  status: ProjectStatus;
+  author: string;
+  customerVisible: boolean;
+  createdAt: string;
+}
+
+interface ProjectRecord {
+  projectRef: string;
+  enquiryReferenceId: string | null;
+  customerName: string;
+  customerEmail: string;
+  customerPhone: string;
+  service: string;
+  title: string;
+  startDate: string;
+  expectedCompletionDate: string;
+  assignedTo: string;
+  status: ProjectStatus;
+  progressPercent: number;
+  updates: ProjectUpdateEntry[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+interface NotificationRecord {
+  id: string;
+  type: NotificationType;
+  title: string;
+  message: string;
+  referenceId: string | null;
+  customerEmail: string | null;
+  channel: 'system' | 'email' | 'razorpay';
+  emailSent: boolean;
+  isRead: boolean;
+  createdAt: string;
+}
+
+interface TeamMemberRecord {
+  id: string;
+  name: string;
+  email: string;
+  role: AdminRole;
+  status: 'active' | 'inactive';
+  passcodeHash?: string;
+  createdAt: string;
+  lastActiveAt: string | null;
 }
 
 interface AdminLoginRecord {
@@ -538,7 +638,15 @@ function isValidWebReferenceUrl(value: string): boolean {
 }
 
 function resolveDataFile(
-  filename: 'enquiries.jsonl' | 'logins.jsonl' | 'admin.json' | 'emails.jsonl',
+  filename:
+    | 'enquiries.jsonl'
+    | 'logins.jsonl'
+    | 'admin.json'
+    | 'emails.jsonl'
+    | 'projects.jsonl'
+    | 'notifications.jsonl'
+    | 'team.json'
+    | 'customer_status.json',
 ): string {
   const dataDir = path.resolve(process.cwd(), 'data');
   fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
@@ -551,6 +659,73 @@ function resolveDataFile(
 
 function resolveEnquiriesFile(): string {
   return resolveDataFile('enquiries.jsonl');
+}
+
+const ALLOWED_ENQUIRY_STAGES = new Set<EnquiryStage>([
+  'New',
+  'Under Review',
+  'In Discussion',
+  'Quotation Pending',
+  'Quotation Sent',
+  'Converted',
+  'Closed',
+]);
+
+const ALLOWED_QUOTATION_STAGES = new Set<QuotationStage>([
+  'Draft',
+  'Sent',
+  'Approved',
+  'Awaiting Payment',
+  'Paid',
+  'Expired',
+  'Cancelled',
+]);
+
+const ALLOWED_PROJECT_STATUSES = new Set<ProjectStatus>([
+  'Not Started',
+  'Planning',
+  'In Progress',
+  'Development',
+  'Testing',
+  'Completed',
+  'Delivered',
+]);
+
+const ALLOWED_ADMIN_ROLES = new Set<AdminRole>([
+  'Super Admin',
+  'Operations Manager',
+  'Finance & Quotations',
+  'Engineering Lead',
+  'Support',
+]);
+
+function deriveDefaultEnquiryStage(
+  quotationStatus: QuotationStatus,
+  isQuotationRequest: boolean,
+  explicit?: unknown,
+): EnquiryStage {
+  if (typeof explicit === 'string' && ALLOWED_ENQUIRY_STAGES.has(explicit as EnquiryStage)) {
+    return explicit as EnquiryStage;
+  }
+  if (quotationStatus === 'paid') return 'Converted';
+  if (quotationStatus === 'approved') return 'Quotation Sent';
+  if (quotationStatus === 'rejected') return 'Closed';
+  if (quotationStatus === 'pending' || isQuotationRequest) return 'Quotation Pending';
+  return 'New';
+}
+
+function deriveDefaultQuotationStage(
+  quotationStatus: QuotationStatus,
+  hasLink: boolean,
+  explicit?: unknown,
+): QuotationStage {
+  if (typeof explicit === 'string' && ALLOWED_QUOTATION_STAGES.has(explicit as QuotationStage)) {
+    return explicit as QuotationStage;
+  }
+  if (quotationStatus === 'paid') return 'Paid';
+  if (quotationStatus === 'rejected') return 'Cancelled';
+  if (quotationStatus === 'approved') return hasLink ? 'Awaiting Payment' : 'Approved';
+  return 'Draft';
 }
 
 function escapeHtml(raw: string): string {
@@ -764,6 +939,18 @@ function mapSupabaseRowToFullEnquiry(row: Record<string, unknown>): AdminEnquiry
     row.details && typeof row.details === 'object' && !Array.isArray(row.details)
       ? (row.details as Record<string, unknown>)
       : {};
+  const linkId =
+    typeof row.razorpay_payment_link_id === 'string'
+      ? row.razorpay_payment_link_id
+      : typeof details.razorpayPaymentLinkId === 'string'
+        ? details.razorpayPaymentLinkId
+        : null;
+  const linkUrl =
+    typeof row.razorpay_payment_link_url === 'string'
+      ? row.razorpay_payment_link_url
+      : typeof details.razorpayPaymentLinkUrl === 'string'
+        ? details.razorpayPaymentLinkUrl
+        : null;
   return {
     ...base,
     whatsapp: typeof row.whatsapp === 'string' ? row.whatsapp : '',
@@ -786,6 +973,30 @@ function mapSupabaseRowToFullEnquiry(row: Record<string, unknown>): AdminEnquiry
     details,
     confirmationEmailSentAt:
       typeof row.confirmation_email_sent_at === 'string' ? row.confirmation_email_sent_at : null,
+    enquiryStage: deriveDefaultEnquiryStage(
+      base.quotationStatus,
+      base.isQuotationRequest,
+      row.enquiry_stage ?? details.enquiryStage,
+    ),
+    quotationStage: deriveDefaultQuotationStage(
+      base.quotationStatus,
+      Boolean(linkId),
+      row.quotation_stage ?? details.quotationStage,
+    ),
+    quotationValidUntil:
+      typeof row.quotation_valid_until === 'string'
+        ? row.quotation_valid_until
+        : typeof details.quotationValidUntil === 'string'
+          ? details.quotationValidUntil
+          : null,
+    quotationDescription:
+      typeof row.quotation_description === 'string'
+        ? row.quotation_description
+        : typeof details.quotationDescription === 'string'
+          ? details.quotationDescription
+          : base.message,
+    razorpayPaymentLinkId: linkId,
+    razorpayPaymentLinkUrl: linkUrl,
   };
 }
 
@@ -845,6 +1056,12 @@ const CORE_LOCAL_ENQUIRY_KEYS = new Set([
   'message',
   'submittedAt',
   'details',
+  'enquiryStage',
+  'quotationStage',
+  'quotationValidUntil',
+  'quotationDescription',
+  'razorpayPaymentLinkId',
+  'razorpayPaymentLinkUrl',
 ]);
 
 function mapLocalRowToFullEnquiry(row: Record<string, unknown>): AdminEnquiryRecord {
@@ -858,6 +1075,18 @@ function mapLocalRowToFullEnquiry(row: Record<string, unknown>): AdminEnquiryRec
       details[key] = value;
     }
   }
+  const linkId =
+    typeof row.razorpayPaymentLinkId === 'string'
+      ? row.razorpayPaymentLinkId
+      : typeof details.razorpayPaymentLinkId === 'string'
+        ? details.razorpayPaymentLinkId
+        : null;
+  const linkUrl =
+    typeof row.razorpayPaymentLinkUrl === 'string'
+      ? row.razorpayPaymentLinkUrl
+      : typeof details.razorpayPaymentLinkUrl === 'string'
+        ? details.razorpayPaymentLinkUrl
+        : null;
   return {
     ...base,
     whatsapp: typeof row.whatsapp === 'string' ? row.whatsapp : '',
@@ -880,6 +1109,30 @@ function mapLocalRowToFullEnquiry(row: Record<string, unknown>): AdminEnquiryRec
     details,
     confirmationEmailSentAt:
       typeof row.confirmationEmailSentAt === 'string' ? row.confirmationEmailSentAt : null,
+    enquiryStage: deriveDefaultEnquiryStage(
+      base.quotationStatus,
+      base.isQuotationRequest,
+      row.enquiryStage ?? details.enquiryStage,
+    ),
+    quotationStage: deriveDefaultQuotationStage(
+      base.quotationStatus,
+      Boolean(linkId),
+      row.quotationStage ?? details.quotationStage,
+    ),
+    quotationValidUntil:
+      typeof row.quotationValidUntil === 'string'
+        ? row.quotationValidUntil
+        : typeof details.quotationValidUntil === 'string'
+          ? details.quotationValidUntil
+          : null,
+    quotationDescription:
+      typeof row.quotationDescription === 'string'
+        ? row.quotationDescription
+        : typeof details.quotationDescription === 'string'
+          ? details.quotationDescription
+          : base.message,
+    razorpayPaymentLinkId: linkId,
+    razorpayPaymentLinkUrl: linkUrl,
   };
 }
 
@@ -1307,6 +1560,566 @@ async function sendConfirmationEmail(params: {
   }
 
   return { sent, provider, note };
+}
+
+async function sendLifecycleEmail(params: {
+  to: string;
+  subject: string;
+  heading: string;
+  bodyLines: string[];
+  referenceId?: string;
+  costInr?: number;
+  deliveryDate?: string;
+}): Promise<EmailDispatchResult> {
+  const fromAddress = process.env.MAIL_FROM?.trim() || 'Draftline <onboarding@resend.dev>';
+  const textBody = [params.heading, '', ...params.bodyLines, '', 'Regards,', 'Draftline Team'].join(
+    '\n',
+  );
+  const htmlBody = `
+    <div style="font-family:Inter,Arial,sans-serif;max-width:560px;margin:0 auto;padding:24px;background:#071A21;color:#ffffff;border:1px solid #163845;">
+      <div style="border-bottom:2px solid #C45308;padding-bottom:12px;margin-bottom:20px;">
+        <strong style="font-size:15px;letter-spacing:0.06em;">DRAFTLINE</strong>
+      </div>
+      <h2 style="margin:0 0 12px;font-size:17px;color:#ffffff;">${escapeHtml(params.heading)}</h2>
+      ${params.bodyLines
+        .map(
+          (line) =>
+            `<p style="margin:0 0 10px;font-size:14px;line-height:1.6;color:#cbd5e1;">${escapeHtml(line)}</p>`,
+        )
+        .join('')}
+      ${
+        params.referenceId
+          ? `<div style="margin-top:16px;padding:12px 14px;background:#0C222A;border:1px solid #1e4b5b;font-family:monospace;font-size:13px;color:#38BDF8;">Reference: ${escapeHtml(params.referenceId)}</div>`
+          : ''
+      }
+    </div>
+  `.trim();
+
+  let sent = false;
+  let provider: 'resend' | 'smtp' | 'recorded' = 'recorded';
+  const resendApiKey = process.env.RESEND_API_KEY?.trim();
+  const smtpHost = process.env.SMTP_HOST?.trim();
+  const smtpPort = Number(process.env.SMTP_PORT || '587');
+  const smtpUser = process.env.SMTP_USER?.trim();
+  const smtpPass = process.env.SMTP_PASS?.trim();
+
+  if (resendApiKey) {
+    try {
+      const res = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${resendApiKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          from: fromAddress,
+          to: [params.to],
+          subject: params.subject,
+          text: textBody,
+          html: htmlBody,
+        }),
+        signal: AbortSignal.timeout(8000),
+      });
+      if (res.ok) {
+        sent = true;
+        provider = 'resend';
+      }
+    } catch {
+      // Fallback to recorded log
+    }
+  } else if (smtpHost && smtpUser && smtpPass) {
+    try {
+      const transporter = nodemailer.createTransport({
+        host: smtpHost,
+        port: Number.isFinite(smtpPort) ? smtpPort : 587,
+        secure: smtpPort === 465,
+        auth: { user: smtpUser, pass: smtpPass },
+      });
+      await transporter.sendMail({
+        from: process.env.MAIL_FROM?.trim() || smtpUser,
+        to: params.to,
+        subject: params.subject,
+        text: textBody,
+        html: htmlBody,
+      });
+      sent = true;
+      provider = 'smtp';
+    } catch {
+      // Fallback to recorded log
+    }
+  }
+
+  try {
+    const emailsFile = resolveDataFile('emails.jsonl');
+    fs.appendFileSync(
+      emailsFile,
+      `${JSON.stringify({
+        referenceId: params.referenceId || 'SYS-NOTE',
+        to: params.to,
+        subject: params.subject,
+        costInr: params.costInr ?? 0,
+        deliveryDate: params.deliveryDate ?? '',
+        provider,
+        sent,
+        loggedAt: new Date().toISOString(),
+      })}\n`,
+      { encoding: 'utf8', mode: 0o600 },
+    );
+  } catch {
+    // Ignore logging error
+  }
+
+  return {
+    sent,
+    provider,
+    note: sent
+      ? `Email sent to ${params.to} via ${provider}.`
+      : `Notification recorded (configure RESEND_API_KEY or SMTP credentials for live inbox delivery).`,
+  };
+}
+
+function readLocalProjects(): ProjectRecord[] {
+  const file = resolveDataFile('projects.jsonl');
+  if (!fs.existsSync(file)) return [];
+  const raw = fs.readFileSync(file, 'utf8');
+  const map = new Map<string, ProjectRecord>();
+  for (const line of raw.split('\n')) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    try {
+      const parsed = JSON.parse(trimmed) as ProjectRecord;
+      if (parsed && typeof parsed.projectRef === 'string') {
+        map.set(parsed.projectRef.toUpperCase(), parsed);
+      }
+    } catch {
+      // Ignore malformed line
+    }
+  }
+  return Array.from(map.values()).sort(
+    (a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt),
+  );
+}
+
+function writeLocalProjects(projects: ProjectRecord[]): void {
+  const file = resolveDataFile('projects.jsonl');
+  const tmpFile = `${file}.${process.pid}.tmp`;
+  const body = projects.map((p) => JSON.stringify(p)).join('\n') + (projects.length ? '\n' : '');
+  fs.writeFileSync(tmpFile, body, { encoding: 'utf8', mode: 0o600 });
+  fs.renameSync(tmpFile, file);
+}
+
+function mapSupabaseProjectRow(row: Record<string, unknown>): ProjectRecord {
+  const rawUpdates = Array.isArray(row.updates) ? row.updates : [];
+  return {
+    projectRef: typeof row.project_ref === 'string' ? row.project_ref : '',
+    enquiryReferenceId:
+      typeof row.enquiry_reference_id === 'string' ? row.enquiry_reference_id : null,
+    customerName: typeof row.customer_name === 'string' ? row.customer_name : '',
+    customerEmail: typeof row.customer_email === 'string' ? row.customer_email : '',
+    customerPhone: typeof row.customer_phone === 'string' ? row.customer_phone : '',
+    service: typeof row.service === 'string' ? row.service : '',
+    title: typeof row.title === 'string' ? row.title : '',
+    startDate: typeof row.start_date === 'string' ? row.start_date : '',
+    expectedCompletionDate:
+      typeof row.expected_completion_date === 'string' ? row.expected_completion_date : '',
+    assignedTo: typeof row.assigned_to === 'string' ? row.assigned_to : 'Unassigned',
+    status: ALLOWED_PROJECT_STATUSES.has(row.status as ProjectStatus)
+      ? (row.status as ProjectStatus)
+      : 'Planning',
+    progressPercent: typeof row.progress_percent === 'number' ? row.progress_percent : 0,
+    updates: rawUpdates as ProjectUpdateEntry[],
+    createdAt: typeof row.created_at === 'string' ? row.created_at : new Date().toISOString(),
+    updatedAt: typeof row.updated_at === 'string' ? row.updated_at : new Date().toISOString(),
+  };
+}
+
+async function fetchAllAdminProjects(): Promise<ProjectRecord[]> {
+  const byRef = new Map<string, ProjectRecord>();
+  for (const p of readLocalProjects()) {
+    byRef.set(p.projectRef.toUpperCase(), p);
+  }
+  const sb = getSupabaseConnection();
+  if (sb?.hasServiceRole) {
+    try {
+      const { data, error } = await sb.client
+        .from('projects')
+        .select('*')
+        .order('updated_at', { ascending: false })
+        .limit(500);
+      if (!error && Array.isArray(data)) {
+        for (const row of data as Array<Record<string, unknown>>) {
+          const mapped = mapSupabaseProjectRow(row);
+          if (mapped.projectRef) {
+            byRef.set(mapped.projectRef.toUpperCase(), mapped);
+          }
+        }
+      }
+    } catch {
+      // Table may not be migrated yet; use local store
+    }
+  }
+  return Array.from(byRef.values()).sort(
+    (a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt),
+  );
+}
+
+async function upsertProjectRecord(project: ProjectRecord): Promise<void> {
+  const existing = readLocalProjects();
+  const key = project.projectRef.toUpperCase();
+  const filtered = existing.filter((p) => p.projectRef.toUpperCase() !== key);
+  writeLocalProjects([project, ...filtered]);
+
+  const sb = getSupabaseConnection();
+  if (sb?.hasServiceRole) {
+    try {
+      await sb.client.from('projects').upsert({
+        project_ref: project.projectRef,
+        enquiry_reference_id: project.enquiryReferenceId,
+        customer_name: project.customerName,
+        customer_email: project.customerEmail,
+        customer_phone: project.customerPhone,
+        service: project.service,
+        title: project.title,
+        start_date: project.startDate,
+        expected_completion_date: project.expectedCompletionDate,
+        assigned_to: project.assignedTo,
+        status: project.status,
+        progress_percent: project.progressPercent,
+        updates: project.updates,
+        created_at: project.createdAt,
+        updated_at: project.updatedAt,
+      });
+    } catch {
+      // Ignore if table is not migrated yet
+    }
+  }
+}
+
+async function deleteProjectRecord(projectRef: string): Promise<boolean> {
+  const key = projectRef.trim().toUpperCase();
+  const existing = readLocalProjects();
+  const next = existing.filter((p) => p.projectRef.toUpperCase() !== key);
+  const deletedLocal = next.length !== existing.length;
+  if (deletedLocal) writeLocalProjects(next);
+
+  let deletedRemote = false;
+  const sb = getSupabaseConnection();
+  if (sb?.hasServiceRole) {
+    try {
+      const { data, error } = await sb.client
+        .from('projects')
+        .delete()
+        .eq('project_ref', key)
+        .select('project_ref');
+      if (!error && Array.isArray(data) && data.length > 0) deletedRemote = true;
+    } catch {
+      // Ignore if table is not migrated yet
+    }
+  }
+  return deletedLocal || deletedRemote;
+}
+
+function readLocalNotifications(): NotificationRecord[] {
+  const file = resolveDataFile('notifications.jsonl');
+  if (!fs.existsSync(file)) return [];
+  const raw = fs.readFileSync(file, 'utf8');
+  const map = new Map<string, NotificationRecord>();
+  for (const line of raw.split('\n')) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    try {
+      const parsed = JSON.parse(trimmed) as NotificationRecord;
+      if (parsed && typeof parsed.id === 'string') {
+        map.set(parsed.id, parsed);
+      }
+    } catch {
+      // Ignore malformed line
+    }
+  }
+  return Array.from(map.values())
+    .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
+    .slice(0, 300);
+}
+
+function writeLocalNotifications(items: NotificationRecord[]): void {
+  const file = resolveDataFile('notifications.jsonl');
+  const tmpFile = `${file}.${process.pid}.tmp`;
+  const trimmed = items.slice(0, 300);
+  const body = trimmed.map((n) => JSON.stringify(n)).join('\n') + (trimmed.length ? '\n' : '');
+  fs.writeFileSync(tmpFile, body, { encoding: 'utf8', mode: 0o600 });
+  fs.renameSync(tmpFile, file);
+}
+
+async function recordNotification(params: {
+  type: NotificationType;
+  title: string;
+  message: string;
+  referenceId?: string | null;
+  customerEmail?: string | null;
+  channel?: 'system' | 'email' | 'razorpay';
+  emailSent?: boolean;
+}): Promise<NotificationRecord> {
+  const entry: NotificationRecord = {
+    id: `NTF-${crypto.randomBytes(4).toString('hex').toUpperCase()}`,
+    type: params.type,
+    title: params.title,
+    message: params.message,
+    referenceId: params.referenceId ?? null,
+    customerEmail: params.customerEmail ?? null,
+    channel: params.channel ?? 'system',
+    emailSent: Boolean(params.emailSent),
+    isRead: false,
+    createdAt: new Date().toISOString(),
+  };
+
+  try {
+    const existing = readLocalNotifications();
+    writeLocalNotifications([entry, ...existing]);
+  } catch {
+    // Ignore local write errors
+  }
+
+  const sb = getSupabaseConnection();
+  if (sb?.hasServiceRole) {
+    try {
+      await sb.client.from('notifications').insert({
+        id: entry.id,
+        type: entry.type,
+        title: entry.title,
+        message: entry.message,
+        reference_id: entry.referenceId,
+        customer_email: entry.customerEmail,
+        channel: entry.channel,
+        email_sent: entry.emailSent,
+        is_read: entry.isRead,
+        created_at: entry.createdAt,
+      });
+    } catch {
+      // Ignore if table not migrated
+    }
+  }
+  return entry;
+}
+
+async function fetchAllNotifications(): Promise<NotificationRecord[]> {
+  const byId = new Map<string, NotificationRecord>();
+  for (const item of readLocalNotifications()) {
+    byId.set(item.id, item);
+  }
+  const sb = getSupabaseConnection();
+  if (sb?.hasServiceRole) {
+    try {
+      const { data, error } = await sb.client
+        .from('notifications')
+        .select('*')
+        .order('created_at', { ascending: false })
+        .limit(200);
+      if (!error && Array.isArray(data)) {
+        for (const row of data as Array<Record<string, unknown>>) {
+          const id = typeof row.id === 'string' ? row.id : '';
+          if (!id) continue;
+          byId.set(id, {
+            id,
+            type: (typeof row.type === 'string' ? row.type : 'system') as NotificationType,
+            title: typeof row.title === 'string' ? row.title : '',
+            message: typeof row.message === 'string' ? row.message : '',
+            referenceId: typeof row.reference_id === 'string' ? row.reference_id : null,
+            customerEmail: typeof row.customer_email === 'string' ? row.customer_email : null,
+            channel: (typeof row.channel === 'string' ? row.channel : 'system') as
+              | 'system'
+              | 'email'
+              | 'razorpay',
+            emailSent: row.email_sent === true,
+            isRead: row.is_read === true,
+            createdAt:
+              typeof row.created_at === 'string' ? row.created_at : new Date().toISOString(),
+          });
+        }
+      }
+    } catch {
+      // Ignore if table not migrated
+    }
+  }
+  return Array.from(byId.values()).sort(
+    (a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt),
+  );
+}
+
+async function markNotificationsRead(id?: string): Promise<void> {
+  const existing = readLocalNotifications();
+  const next = existing.map((item) => (!id || item.id === id ? { ...item, isRead: true } : item));
+  writeLocalNotifications(next);
+
+  const sb = getSupabaseConnection();
+  if (sb?.hasServiceRole) {
+    try {
+      if (id) {
+        await sb.client.from('notifications').update({ is_read: true }).eq('id', id);
+      } else {
+        await sb.client.from('notifications').update({ is_read: true }).eq('is_read', false);
+      }
+    } catch {
+      // Ignore if table not migrated
+    }
+  }
+}
+
+function readTeamMembers(): TeamMemberRecord[] {
+  const file = resolveDataFile('team.json');
+  if (!fs.existsSync(file)) {
+    return [
+      {
+        id: 'TM-PRIMARY',
+        name: 'Primary Super Admin',
+        email: 'admin@draftline.in',
+        role: 'Super Admin',
+        status: 'active',
+        createdAt: new Date().toISOString(),
+        lastActiveAt: new Date().toISOString(),
+      },
+    ];
+  }
+  try {
+    const parsed = JSON.parse(fs.readFileSync(file, 'utf8')) as TeamMemberRecord[];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveTeamMembers(members: TeamMemberRecord[]): void {
+  const file = resolveDataFile('team.json');
+  const tmpFile = `${file}.${process.pid}.tmp`;
+  fs.writeFileSync(tmpFile, JSON.stringify(members, null, 2), { encoding: 'utf8', mode: 0o600 });
+  fs.renameSync(tmpFile, file);
+}
+
+async function fetchAllTeamMembers(): Promise<TeamMemberRecord[]> {
+  const byEmail = new Map<string, TeamMemberRecord>();
+  for (const m of readTeamMembers()) {
+    byEmail.set(m.email.toLowerCase(), m);
+  }
+  const sb = getSupabaseConnection();
+  if (sb?.hasServiceRole) {
+    try {
+      const { data, error } = await sb.client
+        .from('admin_team_members')
+        .select('id, name, email, role, status, created_at, last_active_at')
+        .order('created_at', { ascending: true });
+      if (!error && Array.isArray(data)) {
+        for (const row of data as Array<Record<string, unknown>>) {
+          const email = typeof row.email === 'string' ? row.email.toLowerCase() : '';
+          if (!email) continue;
+          const existing = byEmail.get(email);
+          byEmail.set(email, {
+            id: typeof row.id === 'string' ? row.id : `TM-${crypto.randomBytes(3).toString('hex').toUpperCase()}`,
+            name: typeof row.name === 'string' ? row.name : 'Team Member',
+            email,
+            role: ALLOWED_ADMIN_ROLES.has(row.role as AdminRole)
+              ? (row.role as AdminRole)
+              : 'Operations Manager',
+            status: row.status === 'inactive' ? 'inactive' : 'active',
+            passcodeHash: existing?.passcodeHash,
+            createdAt:
+              typeof row.created_at === 'string' ? row.created_at : new Date().toISOString(),
+            lastActiveAt:
+              typeof row.last_active_at === 'string' ? row.last_active_at : null,
+          });
+        }
+      }
+    } catch {
+      // Ignore if table not migrated
+    }
+  }
+  return Array.from(byEmail.values());
+}
+
+function readCustomerStatusOverrides(): Record<string, 'Active' | 'Suspended'> {
+  const file = resolveDataFile('customer_status.json');
+  if (!fs.existsSync(file)) return {};
+  try {
+    const parsed = JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, unknown>;
+    const out: Record<string, 'Active' | 'Suspended'> = {};
+    for (const [k, v] of Object.entries(parsed || {})) {
+      if (v === 'Suspended' || v === 'Active') {
+        out[k] = v;
+      }
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+function setCustomerStatusOverride(customerKey: string, status: 'Active' | 'Suspended'): void {
+  const file = resolveDataFile('customer_status.json');
+  const current = readCustomerStatusOverrides();
+  current[customerKey] = status;
+  const tmpFile = `${file}.${process.pid}.tmp`;
+  fs.writeFileSync(tmpFile, JSON.stringify(current, null, 2), { encoding: 'utf8', mode: 0o600 });
+  fs.renameSync(tmpFile, file);
+}
+
+async function createRazorpayStandalonePaymentLink(params: {
+  config: RazorpayRuntimeConfig;
+  amountPaise: number;
+  description: string;
+  customerName: string;
+  email: string;
+  phone: string;
+  referenceId: string;
+}): Promise<{ linkId: string; shortUrl: string; qrImageUrl: string }> {
+  const auth = Buffer.from(`${params.config.keyId}:${params.config.keySecret}`).toString('base64');
+  const expireBy = Math.floor(Date.now() / 1000) + 14 * 24 * 60 * 60;
+  const res = await fetch('https://api.razorpay.com/v1/payment_links', {
+    method: 'POST',
+    headers: {
+      Authorization: `Basic ${auth}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      amount: params.amountPaise,
+      currency: 'INR',
+      accept_partial: false,
+      description: params.description.slice(0, 200),
+      reference_id: params.referenceId.slice(0, 40),
+      customer: {
+        name: params.customerName.slice(0, 80) || 'Draftline Client',
+        email: params.email,
+        contact: `+91${params.phone.replace(/\D/g, '').slice(-10)}`,
+      },
+      notify: { sms: false, email: false },
+      reminder_enable: true,
+      expire_by: expireBy,
+      notes: {
+        referenceId: params.referenceId,
+        flow: 'quotation_payment_link',
+      },
+    }),
+    signal: AbortSignal.timeout(10000),
+  });
+  const payload = (await res.json().catch(() => ({}))) as {
+    id?: unknown;
+    short_url?: unknown;
+    error?: { description?: unknown };
+  };
+  if (!res.ok || typeof payload.id !== 'string' || typeof payload.short_url !== 'string') {
+    const reason =
+      typeof payload.error?.description === 'string'
+        ? payload.error.description
+        : 'Unable to create Razorpay payment link.';
+    throw new Error(reason);
+  }
+  const qrImageUrl = await QRCode.toDataURL(payload.short_url, {
+    width: 240,
+    margin: 2,
+    color: { dark: '#071A21', light: '#FFFFFF' },
+  });
+  return {
+    linkId: payload.id,
+    shortUrl: payload.short_url,
+    qrImageUrl,
+  };
 }
 
 function signSessionToken(claims: SessionClaims): string {
@@ -2810,7 +3623,14 @@ async function createApp() {
     next();
   });
 
-  app.use(express.json({ limit: '4mb' }));
+  app.use(
+    express.json({
+      limit: '4mb',
+      verify: (req, _res, buf) => {
+        (req as Request & { rawBody?: Buffer }).rawBody = buf;
+      },
+    }),
+  );
 
   app.get('/api/health', (_req: Request, res: Response) => {
     res.json({ ok: true });
@@ -2909,6 +3729,15 @@ async function createApp() {
       phone,
       email,
       exp: Date.now() + SESSION_TTL_MS,
+    });
+
+    await recordNotification({
+      type: 'registration',
+      title: 'Customer Portal Sign-In',
+      message: `${name} (${email}) signed in to the Draftline customer portal.`,
+      referenceId: loginId,
+      customerEmail: email,
+      channel: 'system',
     });
 
     res.status(200).json({
@@ -3593,6 +4422,16 @@ async function createApp() {
       },
     );
 
+    await recordNotification({
+      type: 'payment_confirmed',
+      title: `Payment Confirmed · ${confirmed.referenceId}`,
+      message: `${confirmed.name} paid ₹${confirmed.costInr.toLocaleString('en-IN')} via ${paymentMethod} for ${confirmed.service}.`,
+      referenceId: confirmed.referenceId,
+      customerEmail: confirmed.email,
+      channel: 'razorpay',
+      emailSent: emailDispatch.sent,
+    });
+
     res.json({
       ok: true,
       referenceId: confirmed.referenceId,
@@ -3695,60 +4534,109 @@ async function createApp() {
       return;
     }
 
-    const body = (req.body ?? {}) as { passcode?: unknown };
+    const body = (req.body ?? {}) as { passcode?: unknown; email?: unknown };
     const passcode = typeof body.passcode === 'string' ? body.passcode.trim() : '';
+    const loginEmail = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
     if (!passcode) {
       res.status(400).json({ ok: false, error: 'Please enter the admin passcode.' });
       return;
     }
 
-    const sb = getSupabaseConnection();
-    const envPasscode = process.env.ADMIN_PASSCODE?.trim() || '';
-    if (envPasscode) {
-      if (!verifyEnvPasscode(passcode, envPasscode)) {
-        res.status(401).json({ ok: false, error: 'Invalid admin passcode.' });
-        return;
-      }
-    } else {
-      const storedHash = await getStoredAdminHash();
-      if (storedHash) {
-        if (!verifyScryptPasscode(passcode, storedHash)) {
-          res.status(401).json({ ok: false, error: 'Invalid admin passcode.' });
+    let adminName = 'Draftline Super Admin';
+    let adminEmail = 'admin@draftline.in';
+    let adminRole: AdminRole = 'Super Admin';
+    let authenticatedViaTeam = false;
+
+    if (loginEmail && loginEmail !== 'admin@draftline.in') {
+      const teamMembers = await fetchAllTeamMembers();
+      const member = teamMembers.find((m) => m.email.toLowerCase() === loginEmail);
+      if (member && member.status === 'active' && member.passcodeHash) {
+        if (!verifyScryptPasscode(passcode, member.passcodeHash)) {
+          res.status(401).json({ ok: false, error: 'Invalid team member passcode.' });
           return;
         }
-      } else if (sb) {
-        const { data: rpcOk, error: rpcErr } = await sb.client.rpc('admin_verify_passcode', {
-          p_passcode: passcode,
-        });
-        if (rpcErr || rpcOk !== true) {
+        adminName = member.name;
+        adminEmail = member.email;
+        adminRole = member.role;
+        authenticatedViaTeam = true;
+        const nextMembers = teamMembers.map((m) =>
+          m.id === member.id ? { ...m, lastActiveAt: new Date().toISOString() } : m,
+        );
+        saveTeamMembers(nextMembers);
+      }
+    }
+
+    const sb = getSupabaseConnection();
+    if (!authenticatedViaTeam) {
+      const envPasscode = process.env.ADMIN_PASSCODE?.trim() || '';
+      if (envPasscode) {
+        if (!verifyEnvPasscode(passcode, envPasscode)) {
           res.status(401).json({ ok: false, error: 'Invalid admin passcode.' });
           return;
         }
       } else {
-        res.status(400).json({ ok: false, error: 'Admin passcode is not configured yet.' });
-        return;
-      }
-    }
-
-    if (sb && !sb.hasServiceRole) {
-      try {
-        const { data: hasRemote, error: hasErr } = await sb.client.rpc('admin_has_passcode');
-        if (!hasErr && hasRemote === false) {
-          await sb.client.rpc('admin_bootstrap_passcode', { p_passcode: passcode });
+        const storedHash = await getStoredAdminHash();
+        if (storedHash) {
+          if (!verifyScryptPasscode(passcode, storedHash)) {
+            res.status(401).json({ ok: false, error: 'Invalid admin passcode.' });
+            return;
+          }
+        } else if (sb) {
+          const { data: rpcOk, error: rpcErr } = await sb.client.rpc('admin_verify_passcode', {
+            p_passcode: passcode,
+          });
+          if (rpcErr || rpcOk !== true) {
+            res.status(401).json({ ok: false, error: 'Invalid admin passcode.' });
+            return;
+          }
+        } else {
+          res.status(400).json({ ok: false, error: 'Admin passcode is not configured yet.' });
+          return;
         }
-      } catch {
-        // Ignore if admin RPCs are not migrated yet
+      }
+
+      if (sb && !sb.hasServiceRole) {
+        try {
+          const { data: hasRemote, error: hasErr } = await sb.client.rpc('admin_has_passcode');
+          if (!hasErr && hasRemote === false) {
+            await sb.client.rpc('admin_bootstrap_passcode', { p_passcode: passcode });
+          }
+        } catch {
+          // Ignore if admin RPCs are not migrated yet
+        }
       }
     }
 
     const jti = crypto.randomUUID();
-    adminSessionCredentials.set(jti, passcode);
+    if (!authenticatedViaTeam) {
+      adminSessionCredentials.set(jti, passcode);
+    }
     const token = signAdminToken({
       jti,
       role: 'admin',
+      adminName,
+      adminEmail,
+      adminRole,
       exp: Date.now() + ADMIN_SESSION_TTL_MS,
     });
-    res.json({ ok: true, token });
+    res.json({
+      ok: true,
+      token,
+      profile: { name: adminName, email: adminEmail, role: adminRole },
+    });
+  });
+
+  app.get('/api/admin/session', (req: Request, res: Response) => {
+    const claims = requireAdminToken(req, res);
+    if (!claims) return;
+    res.json({
+      ok: true,
+      profile: {
+        name: claims.adminName || 'Draftline Super Admin',
+        email: claims.adminEmail || 'admin@draftline.in',
+        role: claims.adminRole || 'Super Admin',
+      },
+    });
   });
 
   app.post('/api/admin/logout', (req: Request, res: Response) => {
@@ -4314,6 +5202,33 @@ async function createApp() {
       rpcPatch.paymentMethod = val || null;
       dbPatch.payment_method = val || null;
     }
+    if (typeof body.enquiryStage === 'string') {
+      const stage = body.enquiryStage.trim() as EnquiryStage;
+      if (!ALLOWED_ENQUIRY_STAGES.has(stage)) {
+        res.status(400).json({ ok: false, error: 'Invalid enquiry stage selected.' });
+        return;
+      }
+      localPatch.enquiryStage = stage;
+    }
+    if (typeof body.quotationStage === 'string') {
+      const qStage = body.quotationStage.trim() as QuotationStage;
+      if (!ALLOWED_QUOTATION_STAGES.has(qStage)) {
+        res.status(400).json({ ok: false, error: 'Invalid quotation stage selected.' });
+        return;
+      }
+      localPatch.quotationStage = qStage;
+    }
+    if ('quotationValidUntil' in body) {
+      const val = typeof body.quotationValidUntil === 'string' ? body.quotationValidUntil.trim() : '';
+      if (val && !isValidCalendarDate(val)) {
+        res.status(400).json({ ok: false, error: 'Validity date must use YYYY-MM-DD format.' });
+        return;
+      }
+      localPatch.quotationValidUntil = val || null;
+    }
+    if (typeof body.quotationDescription === 'string') {
+      localPatch.quotationDescription = body.quotationDescription.trim().slice(0, 2000);
+    }
 
     const sb = getSupabaseConnection();
     const adminPasscode = adminSessionCredentials.get(claims.jti) || '';
@@ -4322,10 +5237,24 @@ async function createApp() {
       (item) => item.referenceId.toUpperCase() === refId,
     );
 
-    if ('pincode' in localPatch) {
-      const mergedDetails = {
+    if (
+      'pincode' in localPatch ||
+      'enquiryStage' in localPatch ||
+      'quotationStage' in localPatch ||
+      'quotationValidUntil' in localPatch ||
+      'quotationDescription' in localPatch
+    ) {
+      const mergedDetails: Record<string, unknown> = {
         ...(baseRecord?.details ?? {}),
-        pincode: localPatch.pincode,
+        ...('pincode' in localPatch ? { pincode: localPatch.pincode } : {}),
+        ...('enquiryStage' in localPatch ? { enquiryStage: localPatch.enquiryStage } : {}),
+        ...('quotationStage' in localPatch ? { quotationStage: localPatch.quotationStage } : {}),
+        ...('quotationValidUntil' in localPatch
+          ? { quotationValidUntil: localPatch.quotationValidUntil }
+          : {}),
+        ...('quotationDescription' in localPatch
+          ? { quotationDescription: localPatch.quotationDescription }
+          : {}),
       };
       localPatch.details = mergedDetails;
       rpcPatch.details = mergedDetails;
@@ -4501,6 +5430,32 @@ async function createApp() {
   app.get('/api/admin/emails', (req: Request, res: Response) => {
     if (!requireAdminToken(req, res)) return;
     res.json({ ok: true, emails: readLocalEmails() });
+  });
+
+  app.get('/api/admin/uploads/:folder/:filename', (req: Request, res: Response) => {
+    if (!requireAdminToken(req, res)) return;
+
+    const folder = String(req.params.folder || '').trim();
+    const filename = path.basename(String(req.params.filename || '').trim());
+    if (folder !== 'samples' && folder !== 'ip-documents') {
+      res.status(400).json({ ok: false, error: 'Invalid upload folder.' });
+      return;
+    }
+    if (!/^[A-Z]{2,5}-[A-F0-9]{4,12}\.(pdf|doc|docx|ppt|pptx)$/i.test(filename)) {
+      res.status(400).json({ ok: false, error: 'Invalid uploaded filename.' });
+      return;
+    }
+
+    const dataDir = path.resolve(process.cwd(), 'data');
+    const targetDir = path.resolve(dataDir, folder);
+    const targetPath = path.resolve(targetDir, filename);
+    if (!targetPath.startsWith(targetDir + path.sep) || !fs.existsSync(targetPath)) {
+      res.status(404).json({ ok: false, error: 'Uploaded file not found on server.' });
+      return;
+    }
+
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    res.sendFile(targetPath);
   });
 
   app.post('/api/admin/emails/:ref/resend', async (req: Request, res: Response) => {
@@ -4778,6 +5733,1384 @@ async function createApp() {
     res.json({ ok: true, quotation });
   });
 
+  app.post('/api/admin/quotations', async (req: Request, res: Response) => {
+    const claims = requireAdminToken(req, res);
+    if (!claims) return;
+
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const name = typeof body.name === 'string' ? body.name.trim() : '';
+    const email = typeof body.email === 'string' ? body.email.trim() : '';
+    const phone = typeof body.phone === 'string' ? body.phone.trim() : '';
+    const service = typeof body.service === 'string' ? body.service.trim() : PROJECT_SERVICE;
+    const description =
+      typeof body.quotationDescription === 'string'
+        ? body.quotationDescription.trim()
+        : typeof body.message === 'string'
+          ? body.message.trim()
+          : '';
+    const quotedCostInr = Number(body.quotedCostInr);
+    const deliveryDate = typeof body.deliveryDate === 'string' ? body.deliveryDate.trim() : '';
+    const validUntil =
+      typeof body.quotationValidUntil === 'string' ? body.quotationValidUntil.trim() : '';
+    const quotationStage = ALLOWED_QUOTATION_STAGES.has(body.quotationStage as QuotationStage)
+      ? (body.quotationStage as QuotationStage)
+      : 'Approved';
+    const sendEmail = body.sendEmail === true;
+
+    if (name.length < 2 || !isValidEmail(email) || !isValidPhone(phone)) {
+      res.status(400).json({
+        ok: false,
+        error: 'Customer name, valid email, and 10-digit phone are required.',
+      });
+      return;
+    }
+    if (!ALLOWED_SERVICES.has(service)) {
+      res.status(400).json({ ok: false, error: 'Please select a valid service.' });
+      return;
+    }
+    if (!Number.isInteger(quotedCostInr) || quotedCostInr < 1 || quotedCostInr > 10_000_000) {
+      res.status(400).json({ ok: false, error: 'Enter a valid quotation amount in INR.' });
+      return;
+    }
+    if (!isValidCalendarDate(deliveryDate)) {
+      res.status(400).json({ ok: false, error: 'Select a valid delivery date (YYYY-MM-DD).' });
+      return;
+    }
+
+    const referenceId = `QTN-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+    const nowIso = new Date().toISOString();
+    const mappedDbStatus: QuotationStatus =
+      quotationStage === 'Paid'
+        ? 'paid'
+        : quotationStage === 'Cancelled' || quotationStage === 'Expired'
+          ? 'rejected'
+          : quotationStage === 'Draft'
+            ? 'pending'
+            : 'approved';
+    const enquiryStage: EnquiryStage =
+      mappedDbStatus === 'paid'
+        ? 'Converted'
+        : mappedDbStatus === 'approved'
+          ? 'Quotation Sent'
+          : 'Quotation Pending';
+
+    const details = {
+      source: 'admin_quotation_builder',
+      enquiryStage,
+      quotationStage,
+      quotationValidUntil: validUntil || null,
+      quotationDescription: description || `${service} project quotation`,
+    };
+
+    const localRecord: Record<string, unknown> = {
+      referenceId,
+      name,
+      email,
+      phone,
+      whatsapp: phone,
+      city: typeof body.city === 'string' && body.city.trim() ? body.city.trim() : 'Bengaluru',
+      address: '',
+      pincode: '',
+      qualification: 'Working Professional',
+      qualificationStream: '',
+      organizationName: '',
+      service,
+      projectType: service === PROJECT_SERVICE ? CUSTOM_PROJECT_TYPE : '',
+      selectedProjectId: '',
+      selectedProjectTitle: '',
+      callDate: null,
+      callSlot: null,
+      feeInr: mappedDbStatus === 'paid' ? quotedCostInr : null,
+      paymentMethod: null,
+      isQuotationRequest: true,
+      quotationStatus: mappedDbStatus,
+      quotedCostInr,
+      deliveryDate,
+      approvedAt: mappedDbStatus === 'approved' || mappedDbStatus === 'paid' ? nowIso : null,
+      paidAt: mappedDbStatus === 'paid' ? nowIso : null,
+      confirmationEmailSent: false,
+      confirmationEmailSentAt: null,
+      message: description || `${service} custom quotation`,
+      submittedAt: nowIso,
+      enquiryStage,
+      quotationStage,
+      quotationValidUntil: validUntil || null,
+      quotationDescription: description || `${service} custom quotation`,
+      details,
+    };
+
+    const sb = getSupabaseConnection();
+    if (sb?.hasServiceRole) {
+      try {
+        await sb.client.from('enquiries').insert({
+          reference_id: referenceId,
+          name,
+          email,
+          phone,
+          whatsapp: phone,
+          city: String(localRecord.city),
+          address: '',
+          qualification: 'Working Professional',
+          qualification_stream: '',
+          organization_name: '',
+          service,
+          message: String(localRecord.message),
+          project_type: service === PROJECT_SERVICE ? CUSTOM_PROJECT_TYPE : null,
+          details,
+          is_quotation_request: true,
+          quotation_status: mappedDbStatus,
+          quoted_cost_inr: quotedCostInr,
+          delivery_date: deliveryDate,
+          approved_at: localRecord.approvedAt,
+          paid_at: localRecord.paidAt,
+          confirmation_email_sent: false,
+          submitted_at: nowIso,
+        });
+      } catch {
+        // Fallback already captured locally
+      }
+    }
+
+    fs.appendFileSync(resolveEnquiriesFile(), `${JSON.stringify(localRecord)}\n`, {
+      encoding: 'utf8',
+    });
+
+    let emailSent = false;
+    if (sendEmail) {
+      const dispatch = await sendLifecycleEmail({
+        to: email,
+        subject: `Draftline Quotation ${referenceId} · ₹${quotedCostInr.toLocaleString('en-IN')}`,
+        heading: `Your Quotation ${referenceId} is Ready`,
+        bodyLines: [
+          `Hello ${name},`,
+          `We have prepared a formal quotation for ${service}.`,
+          `Quoted Amount: ₹${quotedCostInr.toLocaleString('en-IN')}`,
+          `Scheduled Delivery: ${deliveryDate}`,
+          validUntil ? `Valid Until: ${validUntil}` : '',
+          description ? `Scope Summary: ${description}` : '',
+          `Sign in to your Draftline Customer Portal with your email and phone to review and complete payment securely.`,
+        ].filter(Boolean),
+        referenceId,
+        costInr: quotedCostInr,
+        deliveryDate,
+      });
+      emailSent = dispatch.sent;
+    }
+
+    await recordNotification({
+      type: 'quotation_created',
+      title: `Quotation Created · ${referenceId}`,
+      message: `Quotation ${referenceId} created for ${name} (₹${quotedCostInr.toLocaleString('en-IN')}, ${quotationStage}).`,
+      referenceId,
+      customerEmail: email,
+      channel: sendEmail ? 'email' : 'system',
+      emailSent,
+    });
+
+    res.status(201).json({
+      ok: true,
+      quotation: mapLocalRowToFullEnquiry(localRecord),
+      emailSent,
+    });
+  });
+
+  app.patch('/api/admin/quotations/:ref', async (req: Request, res: Response) => {
+    const claims = requireAdminToken(req, res);
+    if (!claims) return;
+
+    const refId = String(req.params.ref || '').trim().toUpperCase();
+    if (!/^[A-Z]{2,5}-[A-F0-9]{4,12}$/.test(refId)) {
+      res.status(400).json({ ok: false, error: 'Invalid reference ID.' });
+      return;
+    }
+
+    const adminPasscode = adminSessionCredentials.get(claims.jti) || '';
+    const { enquiries } = await fetchAllAdminEnquiries(adminPasscode);
+    const baseRecord = enquiries.find((item) => item.referenceId.toUpperCase() === refId);
+    if (!baseRecord) {
+      res.status(404).json({ ok: false, error: 'Quotation record not found.' });
+      return;
+    }
+
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const nextCost =
+      body.quotedCostInr !== undefined ? Number(body.quotedCostInr) : baseRecord.quotedCostInr;
+    if (
+      body.quotedCostInr !== undefined &&
+      (!Number.isInteger(nextCost) || (nextCost ?? 0) < 1 || (nextCost ?? 0) > 10_000_000)
+    ) {
+      res.status(400).json({ ok: false, error: 'Quoted cost must be a valid integer.' });
+      return;
+    }
+
+    const nextDelivery =
+      typeof body.deliveryDate === 'string' ? body.deliveryDate.trim() : baseRecord.deliveryDate;
+    if (body.deliveryDate !== undefined && nextDelivery && !isValidCalendarDate(nextDelivery)) {
+      res.status(400).json({ ok: false, error: 'Delivery date must use YYYY-MM-DD format.' });
+      return;
+    }
+
+    const nextValidUntil =
+      body.quotationValidUntil !== undefined
+        ? typeof body.quotationValidUntil === 'string'
+          ? body.quotationValidUntil.trim() || null
+          : null
+        : baseRecord.quotationValidUntil;
+
+    const nextDescription =
+      typeof body.quotationDescription === 'string'
+        ? body.quotationDescription.trim().slice(0, 2000)
+        : baseRecord.quotationDescription;
+
+    const requestedStage =
+      typeof body.quotationStage === 'string' &&
+      ALLOWED_QUOTATION_STAGES.has(body.quotationStage as QuotationStage)
+        ? (body.quotationStage as QuotationStage)
+        : baseRecord.quotationStage;
+
+    // Never allow client-supplied "Paid" transition without verified Razorpay payment or existing paid status
+    if (requestedStage === 'Paid' && baseRecord.quotationStatus !== 'paid') {
+      res.status(400).json({
+        ok: false,
+        error:
+          'Payments can only be marked Paid via verified Razorpay payment or payment link verification.',
+      });
+      return;
+    }
+
+    const nextDbStatus: QuotationStatus =
+      requestedStage === 'Paid'
+        ? 'paid'
+        : requestedStage === 'Cancelled' || requestedStage === 'Expired'
+          ? 'rejected'
+          : requestedStage === 'Draft'
+            ? 'pending'
+            : 'approved';
+
+    const nextEnquiryStage: EnquiryStage =
+      nextDbStatus === 'paid'
+        ? 'Converted'
+        : nextDbStatus === 'rejected'
+          ? 'Closed'
+          : requestedStage === 'Sent' || requestedStage === 'Approved' || requestedStage === 'Awaiting Payment'
+            ? 'Quotation Sent'
+            : 'Quotation Pending';
+
+    const mergedDetails = {
+      ...(baseRecord.details ?? {}),
+      enquiryStage: nextEnquiryStage,
+      quotationStage: requestedStage,
+      quotationValidUntil: nextValidUntil,
+      quotationDescription: nextDescription,
+    };
+
+    const sb = getSupabaseConnection();
+    if (sb) {
+      try {
+        if (sb.hasServiceRole) {
+          await sb.client
+            .from('enquiries')
+            .update({
+              is_quotation_request: true,
+              quotation_status: nextDbStatus,
+              quoted_cost_inr: nextCost,
+              delivery_date: nextDelivery,
+              approved_at:
+                nextDbStatus === 'approved' && !baseRecord.approvedAt
+                  ? new Date().toISOString()
+                  : baseRecord.approvedAt,
+              details: mergedDetails,
+            })
+            .eq('reference_id', refId);
+        } else if (adminPasscode) {
+          await sb.client.rpc('admin_update_enquiry', {
+            p_passcode: adminPasscode,
+            p_ref: refId,
+            p_patch: {
+              isQuotationRequest: true,
+              quotationStatus: nextDbStatus,
+              quotedCostInr: nextCost,
+              deliveryDate: nextDelivery,
+              details: mergedDetails,
+            },
+          });
+        }
+      } catch {
+        // Ignore if RPC/columns fallback to local
+      }
+    }
+
+    const updatedLocal = upsertLocalEnquiryPatch(
+      refId,
+      {
+        isQuotationRequest: true,
+        quotationStatus: nextDbStatus,
+        quotedCostInr: nextCost,
+        deliveryDate: nextDelivery,
+        approvedAt:
+          nextDbStatus === 'approved' && !baseRecord.approvedAt
+            ? new Date().toISOString()
+            : baseRecord.approvedAt,
+        enquiryStage: nextEnquiryStage,
+        quotationStage: requestedStage,
+        quotationValidUntil: nextValidUntil,
+        quotationDescription: nextDescription,
+        details: mergedDetails,
+      },
+      {
+        referenceId: baseRecord.referenceId,
+        name: baseRecord.name,
+        email: baseRecord.email,
+        phone: baseRecord.phone,
+        service: baseRecord.service,
+        message: baseRecord.message,
+        submittedAt: baseRecord.submittedAt,
+      },
+    );
+
+    let emailSent = false;
+    if (body.sendEmail === true && nextCost && nextDelivery) {
+      const dispatch = await sendLifecycleEmail({
+        to: baseRecord.email,
+        subject: `Draftline Quotation Update · ${refId}`,
+        heading: `Quotation ${refId} Updated (${requestedStage})`,
+        bodyLines: [
+          `Hello ${baseRecord.name},`,
+          `Your quotation for ${baseRecord.service} has been updated.`,
+          `Amount: ₹${nextCost.toLocaleString('en-IN')}`,
+          `Scheduled Delivery: ${nextDelivery}`,
+          nextValidUntil ? `Valid Until: ${nextValidUntil}` : '',
+          nextDescription ? `Notes: ${nextDescription}` : '',
+          baseRecord.razorpayPaymentLinkUrl
+            ? `Direct Razorpay Payment Link: ${baseRecord.razorpayPaymentLinkUrl}`
+            : `Please sign in to your Draftline Customer Portal to view details and proceed.`,
+        ].filter(Boolean),
+        referenceId: refId,
+        costInr: nextCost,
+        deliveryDate: nextDelivery,
+      });
+      emailSent = dispatch.sent;
+    }
+
+    await recordNotification({
+      type: 'quotation_updated',
+      title: `Quotation Updated · ${refId}`,
+      message: `Quotation ${refId} moved to ${requestedStage}${nextCost ? ` (₹${nextCost.toLocaleString('en-IN')})` : ''}.`,
+      referenceId: refId,
+      customerEmail: baseRecord.email,
+      channel: body.sendEmail === true ? 'email' : 'system',
+      emailSent,
+    });
+
+    res.json({
+      ok: true,
+      quotation: updatedLocal ? mapLocalRowToFullEnquiry(updatedLocal) : baseRecord,
+      emailSent,
+    });
+  });
+
+  app.post('/api/admin/quotations/:ref/payment-link', async (req: Request, res: Response) => {
+    const claims = requireAdminToken(req, res);
+    if (!claims) return;
+
+    const rzpCfg = getRazorpayConfig();
+    if (!rzpCfg) {
+      res.status(400).json({
+        ok: false,
+        error: 'Razorpay credentials are not configured on the server.',
+      });
+      return;
+    }
+
+    const refId = String(req.params.ref || '').trim().toUpperCase();
+    const adminPasscode = adminSessionCredentials.get(claims.jti) || '';
+    const { enquiries } = await fetchAllAdminEnquiries(adminPasscode);
+    const target = enquiries.find((item) => item.referenceId.toUpperCase() === refId);
+    if (!target) {
+      res.status(404).json({ ok: false, error: 'Quotation not found.' });
+      return;
+    }
+    if (!target.quotedCostInr || target.quotedCostInr <= 0) {
+      res.status(400).json({
+        ok: false,
+        error: 'Set a valid quotation amount before generating a Razorpay payment link.',
+      });
+      return;
+    }
+    if (target.quotationStatus === 'paid') {
+      res.status(409).json({ ok: false, error: 'This quotation is already paid.' });
+      return;
+    }
+
+    try {
+      const link = await createRazorpayStandalonePaymentLink({
+        config: rzpCfg,
+        amountPaise: target.quotedCostInr * 100,
+        description: `Draftline · ${target.service} (${target.referenceId})`,
+        customerName: target.name,
+        email: target.email,
+        phone: target.phone,
+        referenceId: target.referenceId,
+      });
+
+      const mergedDetails = {
+        ...(target.details ?? {}),
+        quotationStage: 'Awaiting Payment',
+        enquiryStage: 'Quotation Sent',
+        razorpayPaymentLinkId: link.linkId,
+        razorpayPaymentLinkUrl: link.shortUrl,
+      };
+
+      const sb = getSupabaseConnection();
+      if (sb?.hasServiceRole) {
+        try {
+          await sb.client
+            .from('enquiries')
+            .update({
+              quotation_status: 'approved',
+              is_quotation_request: true,
+              approved_at: target.approvedAt || new Date().toISOString(),
+              details: mergedDetails,
+            })
+            .eq('reference_id', refId);
+        } catch {
+          // Fallback to local
+        }
+      }
+
+      upsertLocalEnquiryPatch(
+        refId,
+        {
+          isQuotationRequest: true,
+          quotationStatus: 'approved',
+          approvedAt: target.approvedAt || new Date().toISOString(),
+          quotationStage: 'Awaiting Payment',
+          enquiryStage: 'Quotation Sent',
+          razorpayPaymentLinkId: link.linkId,
+          razorpayPaymentLinkUrl: link.shortUrl,
+          details: mergedDetails,
+        },
+        {
+          referenceId: target.referenceId,
+          name: target.name,
+          email: target.email,
+          phone: target.phone,
+          service: target.service,
+          message: target.message,
+          submittedAt: target.submittedAt,
+        },
+      );
+
+      res.json({
+        ok: true,
+        paymentLink: {
+          linkId: link.linkId,
+          shortUrl: link.shortUrl,
+          qrImageUrl: link.qrImageUrl,
+          mode: rzpCfg.mode,
+        },
+      });
+    } catch (err) {
+      res.status(502).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'Unable to create Razorpay payment link.',
+      });
+    }
+  });
+
+  app.post('/api/admin/quotations/:ref/verify-payment', async (req: Request, res: Response) => {
+    const claims = requireAdminToken(req, res);
+    if (!claims) return;
+
+    const rzpCfg = getRazorpayConfig();
+    if (!rzpCfg) {
+      res.status(400).json({ ok: false, error: 'Razorpay is not configured on the server.' });
+      return;
+    }
+
+    const refId = String(req.params.ref || '').trim().toUpperCase();
+    const adminPasscode = adminSessionCredentials.get(claims.jti) || '';
+    const { enquiries } = await fetchAllAdminEnquiries(adminPasscode);
+    const target = enquiries.find((item) => item.referenceId.toUpperCase() === refId);
+    if (!target) {
+      res.status(404).json({ ok: false, error: 'Quotation not found.' });
+      return;
+    }
+    if (target.quotationStatus === 'paid') {
+      res.json({ ok: true, paid: true, quotation: target });
+      return;
+    }
+    if (!target.razorpayPaymentLinkId || !target.quotedCostInr) {
+      res.status(400).json({
+        ok: false,
+        error: 'Generate a Razorpay payment link before verifying payment status.',
+      });
+      return;
+    }
+
+    const check = await checkRazorpayQrOrLinkPayment({
+      config: rzpCfg,
+      pending: {
+        qrId: target.razorpayPaymentLinkId,
+        qrType: 'payment_link',
+        kind: 'quotation',
+        amountPaise: target.quotedCostInr * 100,
+        feeInr: target.quotedCostInr,
+        referenceId: target.referenceId,
+        email: target.email,
+        phone: target.phone,
+        service: target.service,
+        imageUrl: target.razorpayPaymentLinkUrl || '',
+        createdAt: Date.now(),
+      },
+    });
+
+    if (!check.paid) {
+      res.json({ ok: true, paid: false, message: 'Payment has not been completed on Razorpay yet.' });
+      return;
+    }
+
+    const paidAt = new Date().toISOString();
+    const mergedDetails = {
+      ...(target.details ?? {}),
+      razorpayPaymentId: check.paymentId,
+      razorpayMethod: check.method || 'razorpay_link',
+      quotationStage: 'Paid',
+      enquiryStage: 'Converted',
+      orderStatus: 'confirmed',
+    };
+
+    const sb = getSupabaseConnection();
+    if (sb?.hasServiceRole) {
+      try {
+        await sb.client
+          .from('enquiries')
+          .update({
+            quotation_status: 'paid',
+            fee_inr: target.quotedCostInr,
+            payment_method: 'Razorpay',
+            paid_at: paidAt,
+            details: mergedDetails,
+          })
+          .eq('reference_id', refId);
+      } catch {
+        // Fallback to local
+      }
+    }
+
+    const dispatch = await sendConfirmationEmail({
+      to: target.email,
+      name: target.name,
+      referenceId: target.referenceId,
+      service: target.service,
+      costInr: target.quotedCostInr,
+      deliveryDate: target.deliveryDate || 'To be confirmed',
+      paymentMethod: `Razorpay (${check.method || 'Payment Link'})`,
+    });
+
+    const updatedLocal = upsertLocalEnquiryPatch(refId, {
+      quotationStatus: 'paid',
+      feeInr: target.quotedCostInr,
+      paymentMethod: 'Razorpay',
+      paidAt,
+      confirmationEmailSent: true,
+      confirmationEmailSentAt: new Date().toISOString(),
+      quotationStage: 'Paid',
+      enquiryStage: 'Converted',
+      details: mergedDetails,
+    });
+
+    await recordNotification({
+      type: 'payment_confirmed',
+      title: `Payment Verified · ${refId}`,
+      message: `Razorpay verified ₹${target.quotedCostInr.toLocaleString('en-IN')} from ${target.name} via payment link.`,
+      referenceId: refId,
+      customerEmail: target.email,
+      channel: 'razorpay',
+      emailSent: dispatch.sent,
+    });
+
+    res.json({
+      ok: true,
+      paid: true,
+      quotation: updatedLocal ? mapLocalRowToFullEnquiry(updatedLocal) : target,
+      emailSent: dispatch.sent,
+    });
+  });
+
+  app.post('/api/webhooks/razorpay', async (req: Request, res: Response) => {
+    const webhookSecret = process.env.RAZORPAY_WEBHOOK_SECRET?.trim();
+    if (!webhookSecret) {
+      res.status(503).json({ ok: false, error: 'Razorpay webhook secret not configured.' });
+      return;
+    }
+
+    const signature = String(req.headers['x-razorpay-signature'] || '').trim();
+    const rawBuf = (req as Request & { rawBody?: Buffer }).rawBody;
+    if (!signature || !rawBuf) {
+      res.status(400).json({ ok: false, error: 'Missing webhook signature or payload.' });
+      return;
+    }
+
+    const expectedHex = crypto.createHmac('sha256', webhookSecret).update(rawBuf).digest('hex');
+    const sigBuf = Buffer.from(signature, 'utf8');
+    const expectedBuf = Buffer.from(expectedHex, 'utf8');
+    if (sigBuf.length !== expectedBuf.length || !crypto.timingSafeEqual(sigBuf, expectedBuf)) {
+      res.status(401).json({ ok: false, error: 'Invalid webhook signature.' });
+      return;
+    }
+
+    const event = (req.body ?? {}) as {
+      event?: string;
+      payload?: {
+        payment?: { entity?: Record<string, unknown> };
+        payment_link?: { entity?: Record<string, unknown> };
+      };
+    };
+
+    const paymentEntity = event.payload?.payment?.entity;
+    const linkEntity = event.payload?.payment_link?.entity;
+    const notes =
+      (linkEntity?.notes as Record<string, unknown> | undefined) ||
+      (paymentEntity?.notes as Record<string, unknown> | undefined) ||
+      {};
+    const rawRef =
+      typeof notes.referenceId === 'string'
+        ? notes.referenceId.trim().toUpperCase()
+        : typeof linkEntity?.reference_id === 'string'
+          ? linkEntity.reference_id.trim().toUpperCase()
+          : '';
+
+    if (
+      rawRef &&
+      (event.event === 'payment.captured' || event.event === 'payment_link.paid')
+    ) {
+      const localMatch = readLocalEnquiries().find(
+        (r) => typeof r.referenceId === 'string' && r.referenceId.toUpperCase() === rawRef,
+      );
+      if (localMatch && localMatch.quotationStatus !== 'paid') {
+        const amountPaise =
+          typeof paymentEntity?.amount === 'number'
+            ? paymentEntity.amount
+            : typeof linkEntity?.amount_paid === 'number'
+              ? linkEntity.amount_paid
+              : 0;
+        const expectedCost = parseOptionalInt(localMatch.quotedCostInr) ?? 0;
+        if (expectedCost > 0 && amountPaise === expectedCost * 100) {
+          const paidAt = new Date().toISOString();
+          const rzpPayId =
+            typeof paymentEntity?.id === 'string' ? paymentEntity.id : undefined;
+          const rzpMethod =
+            typeof paymentEntity?.method === 'string' ? paymentEntity.method : 'razorpay';
+
+          const sb = getSupabaseConnection();
+          if (sb?.hasServiceRole) {
+            await sb.client
+              .from('enquiries')
+              .update({
+                quotation_status: 'paid',
+                fee_inr: expectedCost,
+                payment_method: 'Razorpay',
+                paid_at: paidAt,
+              })
+              .eq('reference_id', rawRef);
+          }
+
+          upsertLocalEnquiryPatch(rawRef, {
+            quotationStatus: 'paid',
+            quotationStage: 'Paid',
+            enquiryStage: 'Converted',
+            feeInr: expectedCost,
+            paymentMethod: 'Razorpay',
+            paidAt,
+            razorpayPaymentId: rzpPayId,
+            razorpayMethod: rzpMethod,
+            confirmationEmailSent: true,
+          });
+
+          const emailDispatch = await sendConfirmationEmail({
+            to: String(localMatch.email || ''),
+            name: String(localMatch.name || 'Customer'),
+            referenceId: rawRef,
+            service: String(localMatch.service || 'Draftline Service'),
+            costInr: expectedCost,
+            deliveryDate: String(localMatch.deliveryDate || 'To be confirmed'),
+            paymentMethod: `Razorpay (${rzpMethod})`,
+          });
+
+          await recordNotification({
+            type: 'payment_confirmed',
+            title: `Webhook Payment Captured · ${rawRef}`,
+            message: `Razorpay webhook verified ₹${expectedCost.toLocaleString('en-IN')} payment for ${rawRef}.`,
+            referenceId: rawRef,
+            customerEmail: String(localMatch.email || ''),
+            channel: 'razorpay',
+            emailSent: emailDispatch.sent,
+          });
+        }
+      }
+    }
+
+    res.json({ ok: true, received: true });
+  });
+
+  app.get('/api/admin/customers', async (req: Request, res: Response) => {
+    const claims = requireAdminToken(req, res);
+    if (!claims) return;
+
+    const adminPasscode = adminSessionCredentials.get(claims.jti) || '';
+    const [{ enquiries }, { logins }, projects] = await Promise.all([
+      fetchAllAdminEnquiries(adminPasscode),
+      fetchAllAdminLogins(adminPasscode),
+      fetchAllAdminProjects(),
+    ]);
+    const statusOverrides = readCustomerStatusOverrides();
+
+    interface CustomerBucket {
+      key: string;
+      customerId: string;
+      name: string;
+      email: string;
+      phone: string;
+      city: string;
+      organizationName: string;
+      qualification: string;
+      registrationDate: string;
+      lastActivityAt: string;
+      enquiryCount: number;
+      quotationCount: number;
+      paidCount: number;
+      totalSpentInr: number;
+      paymentStatus: 'Paid' | 'Pending' | 'No Payments';
+      accountStatus: 'Active' | 'Suspended';
+      enquiries: AdminEnquiryRecord[];
+      projects: ProjectRecord[];
+      journey: {
+        registeredAt: string | null;
+        enquirySubmittedAt: string | null;
+        quotationCreatedAt: string | null;
+        quotationSentAt: string | null;
+        paymentCompletedAt: string | null;
+        projectStartedAt: string | null;
+        projectCompletedAt: string | null;
+      };
+      timeline: Array<{ id: string; timestamp: string; title: string; detail: string; kind: string }>;
+    }
+
+    const buckets = new Map<string, CustomerBucket>();
+
+    const ensureBucket = (emailRaw: string, phoneRaw: string, nameRaw: string, ts: string) => {
+      const email = emailRaw.trim().toLowerCase();
+      const phone = phoneRaw.trim();
+      const key = email || phone || nameRaw.toLowerCase();
+      let bucket = buckets.get(key);
+      if (!bucket) {
+        const hash = crypto.createHash('sha1').update(key).digest('hex').slice(0, 6).toUpperCase();
+        bucket = {
+          key,
+          customerId: `CUS-${hash}`,
+          name: nameRaw || 'Customer',
+          email: emailRaw.trim(),
+          phone,
+          city: '',
+          organizationName: '',
+          qualification: '',
+          registrationDate: ts,
+          lastActivityAt: ts,
+          enquiryCount: 0,
+          quotationCount: 0,
+          paidCount: 0,
+          totalSpentInr: 0,
+          paymentStatus: 'No Payments',
+          accountStatus: statusOverrides[key] || 'Active',
+          enquiries: [],
+          projects: [],
+          journey: {
+            registeredAt: null,
+            enquirySubmittedAt: null,
+            quotationCreatedAt: null,
+            quotationSentAt: null,
+            paymentCompletedAt: null,
+            projectStartedAt: null,
+            projectCompletedAt: null,
+          },
+          timeline: [],
+        };
+        buckets.set(key, bucket);
+      }
+      if (Date.parse(ts) < Date.parse(bucket.registrationDate)) {
+        bucket.registrationDate = ts;
+      }
+      if (Date.parse(ts) > Date.parse(bucket.lastActivityAt)) {
+        bucket.lastActivityAt = ts;
+      }
+      return bucket;
+    };
+
+    for (const login of logins) {
+      const b = ensureBucket(login.email, login.phone, login.name, login.loggedInAt);
+      if (!b.journey.registeredAt || Date.parse(login.loggedInAt) < Date.parse(b.journey.registeredAt)) {
+        b.journey.registeredAt = login.loggedInAt;
+      }
+      b.timeline.push({
+        id: login.loginId,
+        timestamp: login.loggedInAt,
+        title: 'Customer Portal Sign-In',
+        detail: `Session ${login.loginId} recorded`,
+        kind: 'registration',
+      });
+    }
+
+    for (const enq of enquiries) {
+      const b = ensureBucket(enq.email, enq.phone, enq.name, enq.submittedAt);
+      if (!b.city && enq.city) b.city = enq.city;
+      if (!b.organizationName && enq.organizationName) b.organizationName = enq.organizationName;
+      if (!b.qualification && enq.qualification) b.qualification = enq.qualification;
+      b.enquiryCount += 1;
+      b.enquiries.push(enq);
+
+      if (!b.journey.enquirySubmittedAt || Date.parse(enq.submittedAt) < Date.parse(b.journey.enquirySubmittedAt)) {
+        b.journey.enquirySubmittedAt = enq.submittedAt;
+      }
+      b.timeline.push({
+        id: `ENQ-${enq.referenceId}`,
+        timestamp: enq.submittedAt,
+        title: `Enquiry Submitted · ${enq.referenceId}`,
+        detail: `${enq.service}${enq.projectType ? ` (${enq.projectType})` : ''}`,
+        kind: 'enquiry',
+      });
+
+      if (isQuotationCandidateRecord(enq)) {
+        b.quotationCount += 1;
+        if (!b.journey.quotationCreatedAt) b.journey.quotationCreatedAt = enq.submittedAt;
+        if (enq.approvedAt) {
+          if (!b.journey.quotationSentAt) b.journey.quotationSentAt = enq.approvedAt;
+          b.timeline.push({
+            id: `QTN-${enq.referenceId}`,
+            timestamp: enq.approvedAt,
+            title: `Quotation Sent · ${enq.referenceId}`,
+            detail: enq.quotedCostInr ? `₹${enq.quotedCostInr.toLocaleString('en-IN')}` : 'Approved',
+            kind: 'quotation',
+          });
+        }
+      }
+
+      if (enq.feeInr && enq.feeInr > 0 && (enq.paidAt || enq.paymentMethod || enq.quotationStatus === 'paid')) {
+        b.paidCount += 1;
+        b.totalSpentInr += enq.feeInr;
+        const paidTs = enq.paidAt || enq.submittedAt;
+        if (!b.journey.paymentCompletedAt) b.journey.paymentCompletedAt = paidTs;
+        b.timeline.push({
+          id: `PAY-${enq.referenceId}`,
+          timestamp: paidTs,
+          title: `Payment Completed · ${enq.referenceId}`,
+          detail: `₹${enq.feeInr.toLocaleString('en-IN')} (${enq.paymentMethod || 'Confirmed'})`,
+          kind: 'payment',
+        });
+      }
+    }
+
+    for (const proj of projects) {
+      const b = ensureBucket(proj.customerEmail, proj.customerPhone, proj.customerName, proj.createdAt);
+      b.projects.push(proj);
+      if (!b.journey.projectStartedAt) b.journey.projectStartedAt = proj.createdAt;
+      if (proj.status === 'Completed' || proj.status === 'Delivered') {
+        b.journey.projectCompletedAt = proj.updatedAt;
+      }
+      b.timeline.push({
+        id: `PRJ-${proj.projectRef}`,
+        timestamp: proj.updatedAt,
+        title: `Project ${proj.status} · ${proj.projectRef}`,
+        detail: `${proj.title} (${proj.progressPercent}%)`,
+        kind: 'project',
+      });
+    }
+
+    const customers = Array.from(buckets.values()).map((b) => {
+      const hasPendingQuotation = b.enquiries.some(
+        (e) => e.quotationStatus === 'approved' || e.quotationStatus === 'pending',
+      );
+      b.paymentStatus =
+        b.paidCount > 0 ? 'Paid' : hasPendingQuotation ? 'Pending' : 'No Payments';
+      b.timeline.sort((a, z) => Date.parse(z.timestamp) - Date.parse(a.timestamp));
+      return b;
+    });
+
+    customers.sort((a, z) => Date.parse(z.lastActivityAt) - Date.parse(a.lastActivityAt));
+    res.json({ ok: true, customers });
+  });
+
+  app.patch('/api/admin/customers/:key/status', (req: Request, res: Response) => {
+    const claims = requireAdminToken(req, res);
+    if (!claims) return;
+
+    const rawKey = decodeURIComponent(String(req.params.key || '')).trim().toLowerCase();
+    const status = (req.body as { accountStatus?: unknown })?.accountStatus;
+    if (!rawKey || (status !== 'Active' && status !== 'Suspended')) {
+      res.status(400).json({ ok: false, error: 'Valid customer key and Active/Suspended status required.' });
+      return;
+    }
+    setCustomerStatusOverride(rawKey, status);
+    res.json({ ok: true, key: rawKey, accountStatus: status });
+  });
+
+  app.get('/api/admin/payments', async (req: Request, res: Response) => {
+    const claims = requireAdminToken(req, res);
+    if (!claims) return;
+
+    const adminPasscode = adminSessionCredentials.get(claims.jti) || '';
+    const { enquiries } = await fetchAllAdminEnquiries(adminPasscode);
+    const payments = enquiries
+      .filter(
+        (item) =>
+          (typeof item.feeInr === 'number' && item.feeInr > 0) ||
+          item.quotationStatus === 'paid',
+      )
+      .map((item) => ({
+        referenceId: item.referenceId,
+        customerName: item.name,
+        customerEmail: item.email,
+        customerPhone: item.phone,
+        service: item.service,
+        amountInr: item.feeInr ?? item.quotedCostInr ?? 0,
+        paymentMethod: item.paymentMethod || 'Razorpay',
+        razorpayOrderId:
+          typeof item.details?.razorpayOrderId === 'string' ? item.details.razorpayOrderId : null,
+        razorpayPaymentId:
+          typeof item.details?.razorpayPaymentId === 'string' ? item.details.razorpayPaymentId : null,
+        status: 'Verified',
+        paidAt: item.paidAt || item.submittedAt,
+        confirmationEmailSent: item.confirmationEmailSent,
+      }));
+    res.json({ ok: true, payments });
+  });
+
+  app.get('/api/admin/projects', async (req: Request, res: Response) => {
+    const claims = requireAdminToken(req, res);
+    if (!claims) return;
+
+    const projects = await fetchAllAdminProjects();
+    res.json({ ok: true, projects });
+  });
+
+  app.post('/api/admin/projects', async (req: Request, res: Response) => {
+    const claims = requireAdminToken(req, res);
+    if (!claims) return;
+
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const title = typeof body.title === 'string' ? body.title.trim() : '';
+    const customerName = typeof body.customerName === 'string' ? body.customerName.trim() : '';
+    const customerEmail = typeof body.customerEmail === 'string' ? body.customerEmail.trim() : '';
+    const customerPhone = typeof body.customerPhone === 'string' ? body.customerPhone.trim() : '';
+    const service = typeof body.service === 'string' ? body.service.trim() : PROJECT_SERVICE;
+    const enquiryReferenceId =
+      typeof body.enquiryReferenceId === 'string' && body.enquiryReferenceId.trim()
+        ? body.enquiryReferenceId.trim().toUpperCase()
+        : null;
+    const startDate =
+      typeof body.startDate === 'string' && isValidCalendarDate(body.startDate.trim())
+        ? body.startDate.trim()
+        : new Date().toISOString().slice(0, 10);
+    const expectedCompletionDate =
+      typeof body.expectedCompletionDate === 'string' &&
+      isValidCalendarDate(body.expectedCompletionDate.trim())
+        ? body.expectedCompletionDate.trim()
+        : startDate;
+    const assignedTo =
+      typeof body.assignedTo === 'string' && body.assignedTo.trim()
+        ? body.assignedTo.trim()
+        : claims.adminName || 'Draftline Engineering';
+    const status = ALLOWED_PROJECT_STATUSES.has(body.status as ProjectStatus)
+      ? (body.status as ProjectStatus)
+      : 'Planning';
+    const progressPercent = Number.isFinite(Number(body.progressPercent))
+      ? Math.max(0, Math.min(100, Math.round(Number(body.progressPercent))))
+      : status === 'Completed' || status === 'Delivered'
+        ? 100
+        : status === 'Testing'
+          ? 80
+          : status === 'In Progress' || status === 'Development'
+            ? 45
+            : 15;
+
+    if (title.length < 3 || customerName.length < 2 || !isValidEmail(customerEmail)) {
+      res.status(400).json({
+        ok: false,
+        error: 'Project title, customer name, and valid customer email are required.',
+      });
+      return;
+    }
+
+    const nowIso = new Date().toISOString();
+    const projectRef = `PRJ-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+    const project: ProjectRecord = {
+      projectRef,
+      enquiryReferenceId,
+      customerName,
+      customerEmail,
+      customerPhone,
+      service,
+      title,
+      startDate,
+      expectedCompletionDate,
+      assignedTo,
+      status,
+      progressPercent,
+      updates: [
+        {
+          id: `UPD-${crypto.randomBytes(3).toString('hex').toUpperCase()}`,
+          message: `Project initialized under ${status} (${assignedTo}).`,
+          status,
+          author: claims.adminName || 'Super Admin',
+          customerVisible: true,
+          createdAt: nowIso,
+        },
+      ],
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+
+    await upsertProjectRecord(project);
+    await recordNotification({
+      type: 'project_progress',
+      title: `Project Started · ${projectRef}`,
+      message: `${title} assigned to ${assignedTo} for ${customerName}.`,
+      referenceId: enquiryReferenceId || projectRef,
+      customerEmail,
+      channel: 'system',
+    });
+
+    res.status(201).json({ ok: true, project });
+  });
+
+  app.patch('/api/admin/projects/:ref', async (req: Request, res: Response) => {
+    const claims = requireAdminToken(req, res);
+    if (!claims) return;
+
+    const projectRef = String(req.params.ref || '').trim().toUpperCase();
+    const projects = await fetchAllAdminProjects();
+    const existing = projects.find((p) => p.projectRef.toUpperCase() === projectRef);
+    if (!existing) {
+      res.status(404).json({ ok: false, error: 'Project not found.' });
+      return;
+    }
+
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const nextStatus = ALLOWED_PROJECT_STATUSES.has(body.status as ProjectStatus)
+      ? (body.status as ProjectStatus)
+      : existing.status;
+    const nextProgress =
+      body.progressPercent !== undefined
+        ? Math.max(0, Math.min(100, Math.round(Number(body.progressPercent))))
+        : nextStatus === 'Completed' || nextStatus === 'Delivered'
+          ? 100
+          : existing.progressPercent;
+
+    const updated: ProjectRecord = {
+      ...existing,
+      title: typeof body.title === 'string' && body.title.trim() ? body.title.trim() : existing.title,
+      assignedTo:
+        typeof body.assignedTo === 'string' && body.assignedTo.trim()
+          ? body.assignedTo.trim()
+          : existing.assignedTo,
+      expectedCompletionDate:
+        typeof body.expectedCompletionDate === 'string' &&
+        isValidCalendarDate(body.expectedCompletionDate.trim())
+          ? body.expectedCompletionDate.trim()
+          : existing.expectedCompletionDate,
+      status: nextStatus,
+      progressPercent: Number.isFinite(nextProgress) ? nextProgress : existing.progressPercent,
+      updatedAt: new Date().toISOString(),
+    };
+
+    await upsertProjectRecord(updated);
+    res.json({ ok: true, project: updated });
+  });
+
+  app.post('/api/admin/projects/:ref/updates', async (req: Request, res: Response) => {
+    const claims = requireAdminToken(req, res);
+    if (!claims) return;
+
+    const projectRef = String(req.params.ref || '').trim().toUpperCase();
+    const projects = await fetchAllAdminProjects();
+    const existing = projects.find((p) => p.projectRef.toUpperCase() === projectRef);
+    if (!existing) {
+      res.status(404).json({ ok: false, error: 'Project not found.' });
+      return;
+    }
+
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const message = typeof body.message === 'string' ? body.message.trim() : '';
+    const status = ALLOWED_PROJECT_STATUSES.has(body.status as ProjectStatus)
+      ? (body.status as ProjectStatus)
+      : existing.status;
+    const progressPercent =
+      body.progressPercent !== undefined
+        ? Math.max(0, Math.min(100, Math.round(Number(body.progressPercent))))
+        : status === 'Completed' || status === 'Delivered'
+          ? 100
+          : existing.progressPercent;
+    const customerVisible = body.customerVisible !== false;
+    const sendEmail = body.sendEmail === true;
+
+    if (message.length < 3) {
+      res.status(400).json({ ok: false, error: 'Update note must be at least 3 characters.' });
+      return;
+    }
+
+    const nowIso = new Date().toISOString();
+    const entry: ProjectUpdateEntry = {
+      id: `UPD-${crypto.randomBytes(3).toString('hex').toUpperCase()}`,
+      message,
+      status,
+      author: claims.adminName || 'Super Admin',
+      customerVisible,
+      createdAt: nowIso,
+    };
+
+    const updated: ProjectRecord = {
+      ...existing,
+      status,
+      progressPercent,
+      updates: [entry, ...existing.updates],
+      updatedAt: nowIso,
+    };
+
+    await upsertProjectRecord(updated);
+
+    let emailSent = false;
+    if (sendEmail && existing.customerEmail) {
+      const isCompleted = status === 'Completed' || status === 'Delivered';
+      const dispatch = await sendLifecycleEmail({
+        to: existing.customerEmail,
+        subject: isCompleted
+          ? `Draftline Project Completed · ${existing.title}`
+          : `Draftline Project Update · ${existing.title}`,
+        heading: isCompleted
+          ? `Project ${status}: ${existing.title}`
+          : `Progress Update (${progressPercent}%)`,
+        bodyLines: [
+          `Hello ${existing.customerName},`,
+          `Status: ${status} (${progressPercent}% complete)`,
+          `Update Note: ${message}`,
+          `Expected Completion: ${existing.expectedCompletionDate}`,
+          existing.enquiryReferenceId
+            ? `Track anytime on Draftline using Reference ID ${existing.enquiryReferenceId}.`
+            : '',
+        ].filter(Boolean),
+        referenceId: existing.enquiryReferenceId || existing.projectRef,
+        deliveryDate: existing.expectedCompletionDate,
+      });
+      emailSent = dispatch.sent;
+    }
+
+    await recordNotification({
+      type:
+        status === 'Completed' || status === 'Delivered'
+          ? 'project_completed'
+          : 'project_progress',
+      title: `${status} · ${existing.projectRef}`,
+      message: `${existing.title}: ${message}`,
+      referenceId: existing.enquiryReferenceId || existing.projectRef,
+      customerEmail: existing.customerEmail,
+      channel: sendEmail ? 'email' : 'system',
+      emailSent,
+    });
+
+    res.json({ ok: true, project: updated, emailSent });
+  });
+
+  app.delete('/api/admin/projects/:ref', async (req: Request, res: Response) => {
+    const claims = requireAdminToken(req, res);
+    if (!claims) return;
+
+    const projectRef = String(req.params.ref || '').trim().toUpperCase();
+    const deleted = await deleteProjectRecord(projectRef);
+    if (!deleted) {
+      res.status(404).json({ ok: false, error: 'Project not found.' });
+      return;
+    }
+    res.json({ ok: true, projectRef });
+  });
+
+  app.get('/api/admin/notifications', async (req: Request, res: Response) => {
+    const claims = requireAdminToken(req, res);
+    if (!claims) return;
+
+    const notifications = await fetchAllNotifications();
+    const unreadCount = notifications.filter((n) => !n.isRead).length;
+    res.json({ ok: true, notifications, unreadCount });
+  });
+
+  app.post('/api/admin/notifications/read', async (req: Request, res: Response) => {
+    const claims = requireAdminToken(req, res);
+    if (!claims) return;
+
+    const id = typeof (req.body as { id?: unknown })?.id === 'string'
+      ? String((req.body as { id?: string }).id).trim()
+      : undefined;
+    await markNotificationsRead(id);
+    const notifications = await fetchAllNotifications();
+    res.json({
+      ok: true,
+      unreadCount: notifications.filter((n) => !n.isRead).length,
+    });
+  });
+
+  app.get('/api/admin/team', async (req: Request, res: Response) => {
+    const claims = requireAdminToken(req, res);
+    if (!claims) return;
+
+    const members = await fetchAllTeamMembers();
+    res.json({
+      ok: true,
+      members: members.map(({ passcodeHash: _ph, ...safe }) => safe),
+    });
+  });
+
+  app.post('/api/admin/team', async (req: Request, res: Response) => {
+    const claims = requireAdminToken(req, res);
+    if (!claims) return;
+    if ((claims.adminRole || 'Super Admin') !== 'Super Admin') {
+      res.status(403).json({ ok: false, error: 'Only Super Admin can manage team members.' });
+      return;
+    }
+
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const name = typeof body.name === 'string' ? body.name.trim() : '';
+    const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
+    const role = ALLOWED_ADMIN_ROLES.has(body.role as AdminRole)
+      ? (body.role as AdminRole)
+      : 'Operations Manager';
+    const passcode = typeof body.passcode === 'string' ? body.passcode.trim() : '';
+
+    if (name.length < 2 || !isValidEmail(email)) {
+      res.status(400).json({ ok: false, error: 'Valid name and email are required.' });
+      return;
+    }
+    if (passcode && (passcode.length < 8 || passcode.length > 128)) {
+      res.status(400).json({ ok: false, error: 'Passcode must be 8–128 characters if provided.' });
+      return;
+    }
+
+    const existing = await fetchAllTeamMembers();
+    if (existing.some((m) => m.email.toLowerCase() === email)) {
+      res.status(409).json({ ok: false, error: 'A team member with this email already exists.' });
+      return;
+    }
+
+    const member: TeamMemberRecord = {
+      id: `TM-${crypto.randomBytes(3).toString('hex').toUpperCase()}`,
+      name,
+      email,
+      role,
+      status: 'active',
+      ...(passcode ? { passcodeHash: hashAdminPasscode(passcode) } : {}),
+      createdAt: new Date().toISOString(),
+      lastActiveAt: null,
+    };
+
+    const next = [...existing, member];
+    saveTeamMembers(next);
+
+    const sb = getSupabaseConnection();
+    if (sb?.hasServiceRole) {
+      try {
+        await sb.client.from('admin_team_members').upsert({
+          id: member.id,
+          name: member.name,
+          email: member.email,
+          role: member.role,
+          status: member.status,
+          passcode_hash: member.passcodeHash || null,
+          created_at: member.createdAt,
+        });
+      } catch {
+        // Fallback saved locally
+      }
+    }
+
+    const { passcodeHash: _ph, ...safeMember } = member;
+    res.status(201).json({ ok: true, member: safeMember });
+  });
+
+  app.patch('/api/admin/team/:id', async (req: Request, res: Response) => {
+    const claims = requireAdminToken(req, res);
+    if (!claims) return;
+    if ((claims.adminRole || 'Super Admin') !== 'Super Admin') {
+      res.status(403).json({ ok: false, error: 'Only Super Admin can update team permissions.' });
+      return;
+    }
+
+    const memberId = String(req.params.id || '').trim().toUpperCase();
+    if (memberId === 'TM-PRIMARY') {
+      res.status(400).json({ ok: false, error: 'Primary Super Admin role cannot be modified here.' });
+      return;
+    }
+    const existing = await fetchAllTeamMembers();
+    const target = existing.find((m) => m.id.toUpperCase() === memberId);
+    if (!target) {
+      res.status(404).json({ ok: false, error: 'Team member not found.' });
+      return;
+    }
+
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const updated: TeamMemberRecord = {
+      ...target,
+      name: typeof body.name === 'string' && body.name.trim() ? body.name.trim() : target.name,
+      role: ALLOWED_ADMIN_ROLES.has(body.role as AdminRole)
+        ? (body.role as AdminRole)
+        : target.role,
+      status: body.status === 'inactive' || body.status === 'active' ? body.status : target.status,
+    };
+
+    saveTeamMembers(existing.map((m) => (m.id.toUpperCase() === memberId ? updated : m)));
+    const sb = getSupabaseConnection();
+    if (sb?.hasServiceRole) {
+      try {
+        await sb.client
+          .from('admin_team_members')
+          .update({ name: updated.name, role: updated.role, status: updated.status })
+          .eq('id', updated.id);
+      } catch {
+        // Ignore if table not migrated
+      }
+    }
+    const { passcodeHash: _ph, ...safe } = updated;
+    res.json({ ok: true, member: safe });
+  });
+
+  app.delete('/api/admin/team/:id', async (req: Request, res: Response) => {
+    const claims = requireAdminToken(req, res);
+    if (!claims) return;
+    if ((claims.adminRole || 'Super Admin') !== 'Super Admin') {
+      res.status(403).json({ ok: false, error: 'Only Super Admin can remove team members.' });
+      return;
+    }
+
+    const memberId = String(req.params.id || '').trim().toUpperCase();
+    if (memberId === 'TM-PRIMARY') {
+      res.status(400).json({ ok: false, error: 'Primary Super Admin cannot be removed.' });
+      return;
+    }
+    const existing = await fetchAllTeamMembers();
+    const next = existing.filter((m) => m.id.toUpperCase() !== memberId);
+    if (next.length === existing.length) {
+      res.status(404).json({ ok: false, error: 'Team member not found.' });
+      return;
+    }
+    saveTeamMembers(next);
+    const sb = getSupabaseConnection();
+    if (sb?.hasServiceRole) {
+      try {
+        await sb.client.from('admin_team_members').delete().eq('id', memberId);
+      } catch {
+        // Ignore
+      }
+    }
+    res.json({ ok: true, id: memberId });
+  });
+
   app.get('/api/slots', async (req: Request, res: Response) => {
     const date = typeof req.query.date === 'string' ? req.query.date.trim() : '';
     if (!isValidCalendarDate(date)) {
@@ -4810,19 +7143,37 @@ async function createApp() {
     }
 
     try {
-      const matched = await findOrderForTracking(rawRef);
-      if (!matched) {
+      const [matched, projects] = await Promise.all([
+        findOrderForTracking(rawRef),
+        fetchAllAdminProjects(),
+      ]);
+      const linkedProject = projects.find(
+        (p) =>
+          p.projectRef.toUpperCase() === rawRef ||
+          (p.enquiryReferenceId && p.enquiryReferenceId.toUpperCase() === rawRef),
+      );
+      if (!matched && !linkedProject) {
         res.status(404).json({ ok: false, error: 'Order not found.' });
         return;
       }
 
       const isQuotationOrder =
-        matched.quotationStatus !== 'none' || rawRef.startsWith('QTN-');
+        (matched && matched.quotationStatus !== 'none') || rawRef.startsWith('QTN-');
 
       let stages: string[];
       let statusStep: number;
 
-      if (isQuotationOrder) {
+      if (linkedProject) {
+        stages = ['Planning', 'In Progress', 'Testing', 'Completed'];
+        statusStep =
+          linkedProject.status === 'Completed' || linkedProject.status === 'Delivered'
+            ? 3
+            : linkedProject.status === 'Testing'
+              ? 2
+              : linkedProject.status === 'In Progress' || linkedProject.status === 'Development'
+                ? 1
+                : 0;
+      } else if (isQuotationOrder && matched) {
         if (matched.quotationStatus === 'rejected') {
           stages = ['Quotation Requested', 'Request Closed'];
           statusStep = 1;
@@ -4846,7 +7197,7 @@ async function createApp() {
             statusStep = 0;
           }
         }
-      } else {
+      } else if (matched) {
         const elapsedHours = Math.max(
           0,
           (Date.now() - Date.parse(matched.submittedAt)) / (1000 * 60 * 60),
@@ -4859,25 +7210,35 @@ async function createApp() {
           'Quality Check',
           'Ready for Dispatch',
         ];
+      } else {
+        stages = ['Planning', 'In Progress', 'Testing', 'Completed'];
+        statusStep = 0;
       }
 
       res.json({
         ok: true,
         order: {
-          referenceId: matched.referenceId,
-          service: matched.service,
-          projectTitle: matched.projectTitle,
-          projectLevel: matched.projectLevel,
-          projectDomain: matched.projectDomain,
-          projectTimeline: matched.projectTimeline,
-          quotationStatus: matched.quotationStatus,
-          quotedCostInr: matched.quotedCostInr,
-          deliveryDate: matched.deliveryDate,
-          feeInr: matched.feeInr,
-          paidAt: matched.paidAt,
-          submittedAt: matched.submittedAt,
+          referenceId: matched?.referenceId || linkedProject?.projectRef || rawRef,
+          service: matched?.service || linkedProject?.service || '',
+          projectTitle: matched?.projectTitle || linkedProject?.title || '',
+          projectLevel: matched?.projectLevel || '',
+          projectDomain: matched?.projectDomain || '',
+          projectTimeline: matched?.projectTimeline || '',
+          quotationStatus: matched?.quotationStatus || 'paid',
+          quotedCostInr: matched?.quotedCostInr ?? null,
+          deliveryDate: matched?.deliveryDate || linkedProject?.expectedCompletionDate || null,
+          feeInr: matched?.feeInr ?? null,
+          paidAt: matched?.paidAt ?? null,
+          submittedAt: matched?.submittedAt || linkedProject?.createdAt || new Date().toISOString(),
           statusStep,
           stages,
+          ...(linkedProject
+            ? {
+                projectStatus: linkedProject.status,
+                progressPercent: linkedProject.progressPercent,
+                projectUpdates: linkedProject.updates.filter((u) => u.customerVisible),
+              }
+            : {}),
         },
       });
     } catch (err) {
@@ -5751,6 +8112,19 @@ async function createApp() {
                       : savedToSupabase
                         ? `Enquiry ${referenceId} received. We will respond within one business day.`
                         : `Enquiry ${referenceId} saved on the server. Connect CONTACT_WEBHOOK_URL in environment settings to forward notifications to your inbox.`;
+
+    await recordNotification({
+      type: isPaidOrder ? 'payment_confirmed' : 'enquiry',
+      title: isPaidOrder
+        ? `Order Paid · ${referenceId}`
+        : requestQuotation
+          ? `New Quotation Request · ${referenceId}`
+          : `New Enquiry · ${referenceId}`,
+      message: `${name} submitted ${service}${feeInr ? ` (₹${feeInr.toLocaleString('en-IN')})` : ''}.`,
+      referenceId,
+      customerEmail: email,
+      channel: isPaidOrder ? 'razorpay' : 'system',
+    });
 
     res.status(201).json({
       ok: true,

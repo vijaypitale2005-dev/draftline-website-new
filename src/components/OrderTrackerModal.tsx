@@ -17,6 +17,14 @@ export interface TrackedOrderDetails {
   submittedAt: string;
   statusStep: number;
   stages: string[];
+  projectStatus?: string;
+  progressPercent?: number;
+  projectUpdates?: Array<{
+    id: string;
+    message: string;
+    status: string;
+    createdAt: string;
+  }>;
 }
 
 interface OrderTrackerModalProps {
@@ -223,6 +231,52 @@ export function OrderTrackerModal({
                 );
               })}
             </ol>
+
+            {typeof order.progressPercent === 'number' && (
+              <div className="border border-white/12 bg-[#080808] p-3">
+                <div className="flex items-center justify-between text-[11px]">
+                  <span className="text-[#B4B4B4]">
+                    Engineering Progress {order.projectStatus ? `(${order.projectStatus})` : ''}
+                  </span>
+                  <span className="font-mono-tech font-semibold text-[#EFA573]">
+                    {order.progressPercent}%
+                  </span>
+                </div>
+                <div className="mt-1.5 h-1.5 w-full bg-white/10">
+                  <div
+                    className="h-full bg-[#C45308] transition-all"
+                    style={{ width: `${Math.min(100, Math.max(0, order.progressPercent))}%` }}
+                  />
+                </div>
+              </div>
+            )}
+
+            {order.projectUpdates && order.projectUpdates.length > 0 && (
+              <div className="border border-white/12 bg-[#080808] p-3">
+                <p className="font-mono-tech text-[10px] uppercase tracking-wider text-[#EFA573]">
+                  Recent Engineering Updates
+                </p>
+                <div className="mt-2 max-h-32 space-y-2 overflow-y-auto">
+                  {order.projectUpdates.map((upd) => (
+                    <div
+                      key={upd.id}
+                      className="border-b border-white/8 pb-1.5 text-[11px] last:border-b-0 last:pb-0"
+                    >
+                      <div className="flex items-center justify-between text-[10px] text-[#B4B4B4]">
+                        <span className="font-medium text-white">{upd.status}</span>
+                        <span className="font-mono-tech">
+                          {new Date(upd.createdAt).toLocaleDateString('en-IN', {
+                            day: '2-digit',
+                            month: 'short',
+                          })}
+                        </span>
+                      </div>
+                      <p className="mt-0.5 text-[#D4D4D4]">{upd.message}</p>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
 
             <div className="flex items-center justify-between gap-3 border-t border-white/10 pt-3 text-[11px] text-[#B4B4B4]">
               <span>

@@ -1,626 +1,494 @@
 import {
   AlertCircle,
-  Calendar,
-  Check,
+  BarChart3,
+  Bell,
+  CheckCheck,
   CheckCircle2,
-  Clock,
-  Database,
-  Download,
-  Edit3,
-  Eye,
+  ChevronDown,
+  ChevronRight,
+  CreditCard,
   FileText,
-  IndianRupee,
+  FolderKanban,
+  Inbox,
   KeyRound,
+  Layers,
+  LayoutDashboard,
   Loader2,
+  LogIn,
   LogOut,
-  Mail,
-  Plus,
+  Menu,
+  MessageSquareText,
   RefreshCw,
-  Search,
-  Send,
   Settings,
+  Shield,
   ShieldCheck,
-  Trash2,
+  UserCheck,
   Users,
   X,
 } from 'lucide-react';
-import { AnimatePresence, motion } from 'motion/react';
-import { type FormEvent, useCallback, useEffect, useMemo, useState } from 'react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
+import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AllCustomersView,
+  CustomerOverviewView,
+  CustomerProfileDrawer,
+} from './admin/AdminCustomerViews';
+import {
+  DashboardOverviewView,
+  ReportsAnalyticsView,
+  ServicesOrdersView,
+} from './admin/AdminDashboardViews';
+import {
+  GetInTouchSectionView,
+  LoginsSectionView,
+} from './admin/AdminGetInTouchAndLoginsViews';
+import {
+  EnquiriesView,
+  EnquiryDetailDrawer,
+  NotificationsView,
+  PaymentsView,
+  ProjectsView,
+  QuotationDetailModal,
+  QuotationsView,
+  SettingsView,
+  TeamAccessView,
+} from './admin/AdminOperationsViews';
+import type {
+  AdminEmailLogItem,
+  AdminEnquiryItem,
+  AdminLoginItem,
+  AdminNavSection,
+  AdminProfile,
+  CustomerSummary,
+  DatabaseOverview,
+  EnquiryStage,
+  NotificationItem,
+  PaymentRecord,
+  ProjectRecord,
+  TeamMemberItem,
+} from './admin/types';
+import { formatDateTime } from './admin/types';
+
+export type { AdminEnquiryItem };
 
 interface AdminPanelModalProps {
   isOpen: boolean;
   onClose: () => void;
 }
 
-type AdminTab =
-  | 'overview'
-  | 'intouch'
-  | 'enquiries'
-  | 'quotations'
-  | 'logins'
-  | 'slots'
-  | 'emails'
-  | 'settings';
+const ADMIN_TOKEN_STORAGE_KEY = 'draftline_admin_console_token';
 
-type QuotationStatus = 'none' | 'pending' | 'approved' | 'rejected' | 'paid';
-
-export interface AdminEnquiryItem {
-  referenceId: string;
-  name: string;
-  email: string;
-  phone: string;
-  whatsapp: string;
-  city: string;
-  address: string;
-  pincode?: string;
-  qualification: string;
-  qualificationStream: string;
-  organizationName: string;
-  service: string;
-  projectType: string;
-  selectedProjectId: string;
-  selectedProjectTitle: string;
-  callDate: string | null;
-  callSlot: string | null;
-  message: string;
-  isQuotationRequest: boolean;
-  quotationStatus: QuotationStatus;
-  quotedCostInr: number | null;
-  deliveryDate: string | null;
-  feeInr: number | null;
-  paymentMethod: string | null;
-  approvedAt: string | null;
-  paidAt: string | null;
-  confirmationEmailSent: boolean;
-  confirmationEmailSentAt: string | null;
-  submittedAt: string;
-  details: Record<string, unknown>;
-}
-
-interface AdminLoginItem {
-  loginId: string;
-  name: string;
-  phone: string;
-  email: string;
-  loggedInAt: string;
-}
-
-interface AdminEmailLogItem {
-  referenceId: string;
-  to: string;
-  subject: string;
-  costInr: number;
-  deliveryDate: string;
-  provider: string;
-  sent: boolean;
-  loggedAt: string;
-}
-
-interface DatabaseOverview {
-  totalEnquiries: number;
-  quotationRequests: number;
-  pendingQuotations: number;
-  approvedQuotations: number;
-  paidQuotations: number;
-  rejectedQuotations: number;
-  paidRevenueInr: number;
-  bookedCallsCount: number;
-  totalLogins: number;
-  totalEmails: number;
-  storage: {
-    supabaseConfigured: boolean;
-    supabaseHasServiceRole: boolean;
-    supabaseSynced: boolean;
-    supabaseWarning: string | null;
-    emailProvider: 'resend' | 'smtp' | 'log-only';
-    passcodeSource: 'env' | 'configured';
-    razorpayConfigured?: boolean;
-    razorpayMode?: 'test' | 'live' | null;
-  };
-}
-
-const SERVICE_OPTIONS = [
-  'Projects & Prototyping',
-  'Technical Documentation',
-  'Idea Validation & Market Feasibility',
-  'Intellectual Property Support',
-  'Website Development',
-  'Social Media & Digital Marketing',
-  'Multiple Services / General Enquiry',
-];
-
-const QUOTATION_SERVICES = new Set([
-  'Projects & Prototyping',
-  'Intellectual Property Support',
-  'Website Development',
-  'Social Media & Digital Marketing',
+const CUSTOMER_MANAGEMENT_SECTIONS = new Set<AdminNavSection>([
+  'customer-overview',
+  'customers',
+  'enquiries',
+  'quotations',
+  'payments',
+  'projects',
+  'notifications',
 ]);
 
-const CALL_SLOT_LIST = [
-  '10:00 AM – 10:30 AM',
-  '11:00 AM – 11:30 AM',
-  '12:00 PM – 12:30 PM',
-  '01:00 PM – 01:30 PM',
-  '02:00 PM – 02:30 PM',
-  '03:00 PM – 03:30 PM',
-  '04:00 PM – 04:30 PM',
-  '05:00 PM – 05:30 PM',
-  '06:00 PM – 06:30 PM',
-];
+const SECTION_LABELS: Record<AdminNavSection, { group?: string; title: string }> = {
+  dashboard: { title: 'Dashboard' },
+  'get-in-touch': { group: 'Direct Records', title: 'Get In Touch' },
+  logins: { group: 'Direct Records', title: 'Portal Logins' },
+  'customer-overview': { group: 'Customer Management', title: 'Customer Overview' },
+  customers: { group: 'Customer Management', title: 'All Customers' },
+  enquiries: { group: 'Customer Management', title: 'Enquiries' },
+  quotations: { group: 'Customer Management', title: 'Quotations' },
+  payments: { group: 'Customer Management', title: 'Payments' },
+  projects: { group: 'Customer Management', title: 'Projects' },
+  notifications: { group: 'Customer Management', title: 'Notifications' },
+  'services-orders': { title: 'Services & Orders' },
+  reports: { title: 'Reports & Analytics' },
+  team: { title: 'Team & Access' },
+  settings: { title: 'Settings' },
+};
 
-function todayIsoDate(): string {
-  const now = new Date();
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, '0');
-  const d = String(now.getDate()).padStart(2, '0');
-  return `${y}-${m}-${d}`;
-}
-
-function formatDateTime(iso: string | null): string {
-  if (!iso) return '—';
-  const parsed = Date.parse(iso);
-  if (Number.isNaN(parsed)) return iso;
-  return new Date(parsed).toLocaleString('en-IN', {
-    day: '2-digit',
-    month: 'short',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
-}
-
-function getEnquiryPincode(item: AdminEnquiryItem): string {
-  if (typeof item.pincode === 'string' && item.pincode.trim()) {
-    return item.pincode.trim();
-  }
-  const detailPin = item.details?.pincode;
-  return typeof detailPin === 'string' ? detailPin.trim() : '';
-}
-
-function isQuotationItem(item: AdminEnquiryItem): boolean {
-  if (item.projectType === 'Ready-Made Project') return false;
-  if (item.isQuotationRequest || item.quotationStatus !== 'none') return true;
-  if (item.service === 'Projects & Prototyping') return item.projectType === 'Build Custom Project';
-  return QUOTATION_SERVICES.has(item.service);
-}
-
-function csvCell(value: unknown): string {
-  const str = value === null || value === undefined ? '' : String(value);
-  return `"${str.replace(/"/g, '""')}"`;
-}
-
-function downloadCsvFile(filename: string, headers: string[], rows: Array<Array<unknown>>) {
-  const csv = [headers.map(csvCell).join(','), ...rows.map((r) => r.map(csvCell).join(','))].join(
-    '\n',
-  );
-  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = filename;
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  URL.revokeObjectURL(url);
+function getInitials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return 'DA';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
 }
 
 export function AdminPanelModal({ isOpen, onClose }: AdminPanelModalProps) {
-  const [adminToken, setAdminToken] = useState<string | null>(null);
-  const [statusLoading, setStatusLoading] = useState(false);
+  const shouldReduceMotion = useReducedMotion();
+
+  // Auth state
+  const [adminToken, setAdminToken] = useState<string>(() => {
+    try {
+      return window.sessionStorage.getItem(ADMIN_TOKEN_STORAGE_KEY) || '';
+    } catch {
+      return '';
+    }
+  });
+  const [adminProfile, setAdminProfile] = useState<AdminProfile>({
+    name: 'Draftline Super Admin',
+    email: 'admin@draftline.in',
+    role: 'Super Admin',
+  });
+  const [checkingStatus, setCheckingStatus] = useState(true);
   const [configured, setConfigured] = useState(true);
-  const [passcode, setPasscode] = useState('');
+  const [useTeamEmailLogin, setUseTeamEmailLogin] = useState(false);
+  const [loginEmail, setLoginEmail] = useState('');
+  const [passcodeInput, setPasscodeInput] = useState('');
+  const [confirmPasscodeInput, setConfirmPasscodeInput] = useState('');
   const [authError, setAuthError] = useState('');
   const [authSubmitting, setAuthSubmitting] = useState(false);
 
-  const [activeTab, setActiveTab] = useState<AdminTab>('overview');
-  const [loadingData, setLoadingData] = useState(false);
-  const [globalError, setGlobalError] = useState('');
-  const [globalNotice, setGlobalNotice] = useState('');
+  // Navigation & shell UI state
+  const [activeSection, setActiveSection] = useState<AdminNavSection>('dashboard');
+  const [customerGroupOpen, setCustomerGroupOpen] = useState(true);
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [bellOpen, setBellOpen] = useState(false);
+  const [profileMenuOpen, setProfileMenuOpen] = useState(false);
 
+  // Live data collections
+  const [loadingData, setLoadingData] = useState(false);
   const [overview, setOverview] = useState<DatabaseOverview | null>(null);
   const [enquiries, setEnquiries] = useState<AdminEnquiryItem[]>([]);
+  const [customers, setCustomers] = useState<CustomerSummary[]>([]);
+  const [payments, setPayments] = useState<PaymentRecord[]>([]);
+  const [projects, setProjects] = useState<ProjectRecord[]>([]);
+  const [notifications, setNotifications] = useState<NotificationItem[]>([]);
+  const [unreadCount, setUnreadCount] = useState(0);
+  const [teamMembers, setTeamMembers] = useState<TeamMemberItem[]>([]);
   const [logins, setLogins] = useState<AdminLoginItem[]>([]);
   const [emails, setEmails] = useState<AdminEmailLogItem[]>([]);
 
-  // Enquiry & Quotation filters
-  const [searchQuery, setSearchQuery] = useState('');
-  const [serviceFilter, setServiceFilter] = useState('all');
-  const [statusFilter, setStatusFilter] = useState<'all' | QuotationStatus>('all');
-  const [loginSearch, setLoginSearch] = useState('');
-  const [slotDate, setSlotDate] = useState(todayIsoDate);
+  // Active inspect drawers / modals
+  const [selectedCustomerKey, setSelectedCustomerKey] = useState<string | null>(null);
+  const [inspectingEnquiry, setInspectingEnquiry] = useState<AdminEnquiryItem | null>(null);
+  const [managingQuotation, setManagingQuotation] = useState<AdminEnquiryItem | null>(null);
+  const [selectedProject, setSelectedProject] = useState<ProjectRecord | null>(null);
 
-  // Inline approval / edit / delete states
-  const [approvingRef, setApprovingRef] = useState<string | null>(null);
-  const [costInput, setCostInput] = useState('');
-  const [dateInput, setDateInput] = useState(todayIsoDate);
+  // Action busy/toast states
   const [busyId, setBusyId] = useState<string | null>(null);
-  const [confirmDeleteRef, setConfirmDeleteRef] = useState<string | null>(null);
-  const [confirmDeleteLoginId, setConfirmDeleteLoginId] = useState<string | null>(null);
+  const [notice, setNotice] = useState<{ text: string; isError?: boolean } | null>(null);
 
-  // Edit / inspect record drawer
-  const [editingItem, setEditingItem] = useState<AdminEnquiryItem | null>(null);
-  const [editForm, setEditForm] = useState({
-    name: '',
-    email: '',
-    phone: '',
-    whatsapp: '',
-    city: '',
-    address: '',
-    pincode: '',
-    qualification: '',
-    qualificationStream: '',
-    organizationName: '',
-    service: '',
-    quotationStatus: 'none' as QuotationStatus,
-    quotedCostInr: '',
-    deliveryDate: '',
-    feeInr: '',
-    paymentMethod: '',
-    callDate: '',
-    callSlot: '',
-    message: '',
-  });
-  const [savingEdit, setSavingEdit] = useState(false);
+  const bellRef = useRef<HTMLDivElement>(null);
+  const profileRef = useRef<HTMLDivElement>(null);
 
-  // Create new enquiry modal section
-  const [showCreateForm, setShowCreateForm] = useState(false);
-  const [createForm, setCreateForm] = useState({
-    name: '',
-    email: '',
-    phone: '',
-    city: 'Bengaluru',
-    service: SERVICE_OPTIONS[0],
-    projectType: 'Build Custom Project',
-    quotationStatus: 'pending' as QuotationStatus,
-    quotedCostInr: '',
-    deliveryDate: todayIsoDate(),
-    message: '',
-  });
-  const [creatingRecord, setCreatingRecord] = useState(false);
-
-  // Settings: change passcode
-  const [oldPassInput, setOldPassInput] = useState('');
-  const [newPassInput, setNewPassInput] = useState('');
-  const [confirmPassInput, setConfirmPassInput] = useState('');
-  const [changingPasscode, setChangingPasscode] = useState(false);
-
-  const fetchAdminStatus = useCallback(async () => {
-    setStatusLoading(true);
-    try {
-      const res = await fetch('/api/admin/status');
-      const data = (await res.json()) as { ok?: boolean; configured?: boolean };
-      if (res.ok && data.ok) {
-        setConfigured(Boolean(data.configured));
-      }
-    } catch {
-      // Keep default
-    } finally {
-      setStatusLoading(false);
-    }
-  }, []);
-
-  const fetchAllDatabaseData = useCallback(async (tokenToUse: string) => {
-    setLoadingData(true);
-    setGlobalError('');
-    try {
-      const headers = { Authorization: `Bearer ${tokenToUse}` };
-      const [ovRes, enqRes, logRes, emailRes] = await Promise.all([
-        fetch('/api/admin/database/overview', { headers }),
-        fetch('/api/admin/enquiries', { headers }),
-        fetch('/api/admin/logins', { headers }),
-        fetch('/api/admin/emails', { headers }),
-      ]);
-
-      if (ovRes.status === 401 || enqRes.status === 401) {
-        setAdminToken(null);
-        setGlobalError('Admin session expired. Please sign in again.');
-        return;
-      }
-
-      const [ovJson, enqJson, logJson, emailJson] = (await Promise.all([
-        ovRes.json(),
-        enqRes.json(),
-        logRes.json(),
-        emailRes.json(),
-      ])) as [
-        { ok?: boolean; overview?: DatabaseOverview; error?: string },
-        { ok?: boolean; enquiries?: AdminEnquiryItem[]; error?: string },
-        { ok?: boolean; logins?: AdminLoginItem[]; error?: string },
-        { ok?: boolean; emails?: AdminEmailLogItem[]; error?: string },
-      ];
-
-      if (ovJson.ok && ovJson.overview) setOverview(ovJson.overview);
-      if (enqJson.ok && Array.isArray(enqJson.enquiries)) setEnquiries(enqJson.enquiries);
-      if (logJson.ok && Array.isArray(logJson.logins)) setLogins(logJson.logins);
-      if (emailJson.ok && Array.isArray(emailJson.emails)) setEmails(emailJson.emails);
-    } catch {
-      setGlobalError('Network error while loading database records.');
-    } finally {
-      setLoadingData(false);
-    }
+  const showNotice = useCallback((text: string, isError = false) => {
+    setNotice({ text, isError });
   }, []);
 
   useEffect(() => {
-    if (!isOpen) return;
-    setAuthError('');
-    setGlobalError('');
-    setGlobalNotice('');
+    if (!notice) return;
+    const timer = window.setTimeout(() => setNotice(null), 5000);
+    return () => window.clearTimeout(timer);
+  }, [notice]);
+
+  const persistToken = useCallback((token: string) => {
+    setAdminToken(token);
+    try {
+      if (token) {
+        window.sessionStorage.setItem(ADMIN_TOKEN_STORAGE_KEY, token);
+      } else {
+        window.sessionStorage.removeItem(ADMIN_TOKEN_STORAGE_KEY);
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  }, []);
+
+  const handleLogout = useCallback(async () => {
     if (adminToken) {
-      void fetchAllDatabaseData(adminToken);
-    } else {
-      void fetchAdminStatus();
+      try {
+        await fetch('/api/admin/logout', {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${adminToken}` },
+        });
+      } catch {
+        // Ignore logout network failures
+      }
     }
-  }, [isOpen, adminToken, fetchAdminStatus, fetchAllDatabaseData]);
+    persistToken('');
+    setPasscodeInput('');
+    setConfirmPasscodeInput('');
+    setAuthError('');
+    setProfileMenuOpen(false);
+    setBellOpen(false);
+    setSelectedCustomerKey(null);
+    setInspectingEnquiry(null);
+    setManagingQuotation(null);
+    setSelectedProject(null);
+  }, [adminToken, persistToken]);
 
+  const fetchDashboardData = useCallback(
+    async (tokenOverride?: string) => {
+      const token = tokenOverride ?? adminToken;
+      if (!token) return;
+      setLoadingData(true);
+      try {
+        const headers = { Authorization: `Bearer ${token}` };
+        const [
+          sessionRes,
+          overviewRes,
+          enquiriesRes,
+          customersRes,
+          paymentsRes,
+          projectsRes,
+          notificationsRes,
+          teamRes,
+          loginsRes,
+          emailsRes,
+        ] = await Promise.all([
+          fetch('/api/admin/session', { headers }),
+          fetch('/api/admin/database/overview', { headers }),
+          fetch('/api/admin/enquiries', { headers }),
+          fetch('/api/admin/customers', { headers }),
+          fetch('/api/admin/payments', { headers }),
+          fetch('/api/admin/projects', { headers }),
+          fetch('/api/admin/notifications', { headers }),
+          fetch('/api/admin/team', { headers }),
+          fetch('/api/admin/logins', { headers }),
+          fetch('/api/admin/emails', { headers }),
+        ]);
+
+        if (sessionRes.status === 401 || overviewRes.status === 401) {
+          persistToken('');
+          setAuthError('Your admin session expired. Please sign in again.');
+          return;
+        }
+
+        const [
+          sessionJson,
+          overviewJson,
+          enquiriesJson,
+          customersJson,
+          paymentsJson,
+          projectsJson,
+          notificationsJson,
+          teamJson,
+          loginsJson,
+          emailsJson,
+        ] = await Promise.all([
+          sessionRes.json(),
+          overviewRes.json(),
+          enquiriesRes.json(),
+          customersRes.json(),
+          paymentsRes.json(),
+          projectsRes.json(),
+          notificationsRes.json(),
+          teamRes.json(),
+          loginsRes.json(),
+          emailsRes.json(),
+        ]);
+
+        if (sessionJson?.ok && sessionJson?.profile) {
+          setAdminProfile(sessionJson.profile as AdminProfile);
+        }
+        if (overviewJson?.ok && overviewJson?.overview) {
+          setOverview(overviewJson.overview as DatabaseOverview);
+        }
+        if (enquiriesJson?.ok && Array.isArray(enquiriesJson.enquiries)) {
+          setEnquiries(enquiriesJson.enquiries as AdminEnquiryItem[]);
+        }
+        if (customersJson?.ok && Array.isArray(customersJson.customers)) {
+          setCustomers(customersJson.customers as CustomerSummary[]);
+        }
+        if (paymentsJson?.ok && Array.isArray(paymentsJson.payments)) {
+          setPayments(paymentsJson.payments as PaymentRecord[]);
+        }
+        if (projectsJson?.ok && Array.isArray(projectsJson.projects)) {
+          setProjects(projectsJson.projects as ProjectRecord[]);
+        }
+        if (notificationsJson?.ok) {
+          setNotifications(
+            Array.isArray(notificationsJson.notifications)
+              ? (notificationsJson.notifications as NotificationItem[])
+              : [],
+          );
+          setUnreadCount(
+            typeof notificationsJson.unreadCount === 'number' ? notificationsJson.unreadCount : 0,
+          );
+        }
+        if (teamJson?.ok && Array.isArray(teamJson.members)) {
+          setTeamMembers(teamJson.members as TeamMemberItem[]);
+        }
+        if (loginsJson?.ok && Array.isArray(loginsJson.logins)) {
+          setLogins(loginsJson.logins as AdminLoginItem[]);
+        }
+        if (emailsJson?.ok && Array.isArray(emailsJson.emails)) {
+          setEmails(emailsJson.emails as AdminEmailLogItem[]);
+        }
+      } catch {
+        showNotice('Unable to synchronize console data. Please check server connectivity.', true);
+      } finally {
+        setLoadingData(false);
+      }
+    },
+    [adminToken, persistToken, showNotice],
+  );
+
+  // Initial status & session validation when modal opens
   useEffect(() => {
     if (!isOpen) return;
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !authSubmitting && !busyId && !savingEdit && !creatingRecord) {
-        if (editingItem) {
-          setEditingItem(null);
-        } else {
-          onClose();
+    let cancelled = false;
+
+    const init = async () => {
+      setCheckingStatus(true);
+      setAuthError('');
+      try {
+        const statusRes = await fetch('/api/admin/status');
+        const statusJson = (await statusRes.json()) as { ok?: boolean; configured?: boolean };
+        if (!cancelled) {
+          setConfigured(statusJson.configured !== false);
+        }
+        if (adminToken) {
+          await fetchDashboardData(adminToken);
+        }
+      } catch {
+        if (!cancelled) {
+          setConfigured(true);
+        }
+      } finally {
+        if (!cancelled) {
+          setCheckingStatus(false);
         }
       }
     };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, authSubmitting, busyId, savingEdit, creatingRecord, editingItem, onClose]);
 
-  async function handleAdminAuth(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+    void init();
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, adminToken, fetchDashboardData]);
+
+  // Close popovers on outside click
+  useEffect(() => {
+    if (!isOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      const target = e.target as Node;
+      if (bellOpen && bellRef.current && !bellRef.current.contains(target)) {
+        setBellOpen(false);
+      }
+      if (profileMenuOpen && profileRef.current && !profileRef.current.contains(target)) {
+        setProfileMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    return () => document.removeEventListener('mousedown', onPointerDown);
+  }, [isOpen, bellOpen, profileMenuOpen]);
+
+  // Handle Escape cleanly for open drawers first, otherwise close auth screen
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (managingQuotation) {
+        setManagingQuotation(null);
+      } else if (inspectingEnquiry) {
+        setInspectingEnquiry(null);
+      } else if (selectedProject) {
+        setSelectedProject(null);
+      } else if (selectedCustomerKey) {
+        setSelectedCustomerKey(null);
+      } else if (bellOpen || profileMenuOpen) {
+        setBellOpen(false);
+        setProfileMenuOpen(false);
+      } else if (!adminToken) {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    isOpen,
+    managingQuotation,
+    inspectingEnquiry,
+    selectedProject,
+    selectedCustomerKey,
+    bellOpen,
+    profileMenuOpen,
+    adminToken,
+    onClose,
+  ]);
+
+  const selectedCustomer = useMemo(
+    () =>
+      selectedCustomerKey
+        ? customers.find((c) => c.key === selectedCustomerKey) || null
+        : null,
+    [customers, selectedCustomerKey],
+  );
+
+  // Auth submit handlers
+  const handleBootstrap = async (e: FormEvent) => {
+    e.preventDefault();
     setAuthError('');
-    const trimmed = passcode.trim();
-    if (!configured && trimmed.length < 8) {
-      setAuthError('Please set a passcode of at least 8 characters.');
+    if (passcodeInput.length < 8) {
+      setAuthError('Passcode must be at least 8 characters.');
       return;
     }
-    if (configured && !trimmed) {
-      setAuthError('Please enter your admin passcode.');
+    if (passcodeInput !== confirmPasscodeInput) {
+      setAuthError('Passcodes do not match.');
       return;
     }
-
     setAuthSubmitting(true);
     try {
-      const endpoint = configured ? '/api/admin/login' : '/api/admin/bootstrap';
-      const res = await fetch(endpoint, {
+      const res = await fetch('/api/admin/bootstrap', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ passcode: trimmed }),
+        body: JSON.stringify({ passcode: passcodeInput }),
       });
-      const data = (await res.json()) as { ok?: boolean; error?: string; token?: string };
+      const data = (await res.json()) as { ok?: boolean; token?: string; error?: string };
       if (!res.ok || !data.ok || !data.token) {
-        setAuthError(data.error || 'Authentication failed.');
+        setAuthError(data.error || 'Unable to configure admin passcode.');
         return;
       }
-      setPasscode('');
+      persistToken(data.token);
       setConfigured(true);
-      setAdminToken(data.token);
-      void fetchAllDatabaseData(data.token);
+      setPasscodeInput('');
+      setConfirmPasscodeInput('');
+      await fetchDashboardData(data.token);
     } catch {
-      setAuthError('Network error during authentication.');
+      setAuthError('Network error connecting to Draftline server.');
     } finally {
       setAuthSubmitting(false);
     }
-  }
+  };
 
-  function handleAdminLogout() {
-    const token = adminToken;
-    setAdminToken(null);
-    setEnquiries([]);
-    setLogins([]);
-    setEmails([]);
-    setOverview(null);
-    setEditingItem(null);
-    setApprovingRef(null);
-    if (token) {
-      fetch('/api/admin/logout', {
+  const handleSignIn = async (e: FormEvent) => {
+    e.preventDefault();
+    setAuthError('');
+    setAuthSubmitting(true);
+    try {
+      const res = await fetch('/api/admin/login', {
         method: 'POST',
-        headers: { Authorization: `Bearer ${token}` },
-      }).catch(() => {});
-    }
-  }
-
-  function openEditDrawer(item: AdminEnquiryItem) {
-    setEditingItem(item);
-    setEditForm({
-      name: item.name,
-      email: item.email,
-      phone: item.phone,
-      whatsapp: item.whatsapp || '',
-      city: item.city || '',
-      address: item.address || '',
-      pincode: getEnquiryPincode(item),
-      qualification: item.qualification || '',
-      qualificationStream: item.qualificationStream || '',
-      organizationName: item.organizationName || '',
-      service: item.service,
-      quotationStatus: item.quotationStatus,
-      quotedCostInr: item.quotedCostInr !== null ? String(item.quotedCostInr) : '',
-      deliveryDate: item.deliveryDate || '',
-      feeInr: item.feeInr !== null ? String(item.feeInr) : '',
-      paymentMethod: item.paymentMethod || '',
-      callDate: item.callDate || '',
-      callSlot: item.callSlot || '',
-      message: item.message,
-    });
-    setGlobalError('');
-    setGlobalNotice('');
-  }
-
-  async function handleSaveEdit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!adminToken || !editingItem) return;
-    setSavingEdit(true);
-    setGlobalError('');
-    setGlobalNotice('');
-
-    try {
-      const payload = {
-        name: editForm.name.trim(),
-        email: editForm.email.trim(),
-        phone: editForm.phone.trim(),
-        whatsapp: editForm.whatsapp.trim(),
-        city: editForm.city.trim(),
-        address: editForm.address.trim(),
-        pincode: editForm.pincode.trim(),
-        qualification: editForm.qualification.trim(),
-        qualificationStream: editForm.qualificationStream.trim(),
-        organizationName: editForm.organizationName.trim(),
-        service: editForm.service,
-        quotationStatus: editForm.quotationStatus,
-        quotedCostInr: editForm.quotedCostInr.trim() ? Number(editForm.quotedCostInr) : null,
-        deliveryDate: editForm.deliveryDate.trim() || null,
-        feeInr: editForm.feeInr.trim() ? Number(editForm.feeInr) : null,
-        paymentMethod: editForm.paymentMethod.trim() || null,
-        callDate: editForm.callDate.trim() || null,
-        callSlot: editForm.callSlot.trim() || null,
-        message: editForm.message.trim(),
-      };
-
-      const res = await fetch(
-        `/api/admin/enquiries/${encodeURIComponent(editingItem.referenceId)}`,
-        {
-          method: 'PATCH',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${adminToken}`,
-          },
-          body: JSON.stringify(payload),
-        },
-      );
-      const data = (await res.json()) as {
-        ok?: boolean;
-        error?: string;
-        enquiry?: AdminEnquiryItem;
-      };
-      if (!res.ok || !data.ok || !data.enquiry) {
-        setGlobalError(data.error || 'Unable to save changes.');
-        return;
-      }
-      setEditingItem(null);
-      setGlobalNotice(`Record ${data.enquiry.referenceId} updated.`);
-      window.dispatchEvent(new CustomEvent('draftline:quotations-updated'));
-      await fetchAllDatabaseData(adminToken);
-    } catch {
-      setGlobalError('Network error while saving record.');
-    } finally {
-      setSavingEdit(false);
-    }
-  }
-
-  async function handleConfirmApprove(referenceId: string) {
-    if (!adminToken) return;
-    const costNum = Number(costInput);
-    if (!Number.isInteger(costNum) || costNum <= 0) {
-      setGlobalError('Enter a valid whole-rupee cost greater than zero.');
-      return;
-    }
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(dateInput)) {
-      setGlobalError('Choose a valid delivery date.');
-      return;
-    }
-
-    setBusyId(referenceId);
-    setGlobalError('');
-    setGlobalNotice('');
-    try {
-      const res = await fetch(
-        `/api/admin/quotations/${encodeURIComponent(referenceId)}/approve`,
-        {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${adminToken}`,
-          },
-          body: JSON.stringify({ costInr: costNum, deliveryDate: dateInput }),
-        },
-      );
-      const data = (await res.json()) as {
-        ok?: boolean;
-        error?: string;
-        quotation?: AdminEnquiryItem;
-      };
-      if (!res.ok || !data.ok || !data.quotation) {
-        setGlobalError(data.error || 'Unable to approve quotation.');
-        return;
-      }
-      setApprovingRef(null);
-      setCostInput('');
-      setGlobalNotice(
-        `Approved ${referenceId} for ₹${costNum.toLocaleString('en-IN')} · Delivery ${dateInput}.`,
-      );
-      window.dispatchEvent(new CustomEvent('draftline:quotations-updated'));
-      await fetchAllDatabaseData(adminToken);
-    } catch {
-      setGlobalError('Network error while approving quotation.');
-    } finally {
-      setBusyId(null);
-    }
-  }
-
-  async function handleReject(referenceId: string) {
-    if (!adminToken) return;
-    setBusyId(referenceId);
-    setGlobalError('');
-    setGlobalNotice('');
-    try {
-      const res = await fetch(
-        `/api/admin/quotations/${encodeURIComponent(referenceId)}/reject`,
-        {
-          method: 'POST',
-          headers: { Authorization: `Bearer ${adminToken}` },
-        },
-      );
-      const data = (await res.json()) as { ok?: boolean; error?: string };
-      if (!res.ok || !data.ok) {
-        setGlobalError(data.error || 'Unable to reject quotation.');
-        return;
-      }
-      if (approvingRef === referenceId) setApprovingRef(null);
-      setGlobalNotice(`Quotation ${referenceId} marked as rejected.`);
-      window.dispatchEvent(new CustomEvent('draftline:quotations-updated'));
-      await fetchAllDatabaseData(adminToken);
-    } catch {
-      setGlobalError('Network error while rejecting quotation.');
-    } finally {
-      setBusyId(null);
-    }
-  }
-
-  async function handleDeleteEnquiry(referenceId: string) {
-    if (!adminToken) return;
-    setBusyId(referenceId);
-    setGlobalError('');
-    setGlobalNotice('');
-    try {
-      const res = await fetch(`/api/admin/enquiries/${encodeURIComponent(referenceId)}`, {
-        method: 'DELETE',
-        headers: { Authorization: `Bearer ${adminToken}` },
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          passcode: passcodeInput,
+          ...(useTeamEmailLogin && loginEmail.trim() ? { email: loginEmail.trim() } : {}),
+        }),
       });
-      const data = (await res.json()) as { ok?: boolean; error?: string };
-      if (!res.ok || !data.ok) {
-        setGlobalError(data.error || 'Unable to delete record.');
+      const data = (await res.json()) as {
+        ok?: boolean;
+        token?: string;
+        error?: string;
+        profile?: AdminProfile;
+      };
+      if (!res.ok || !data.ok || !data.token) {
+        setAuthError(data.error || 'Invalid credentials.');
         return;
       }
-      setConfirmDeleteRef(null);
-      if (editingItem?.referenceId === referenceId) setEditingItem(null);
-      setGlobalNotice(`Deleted enquiry ${referenceId}.`);
-      window.dispatchEvent(new CustomEvent('draftline:quotations-updated'));
-      await fetchAllDatabaseData(adminToken);
+      if (data.profile) {
+        setAdminProfile(data.profile);
+      }
+      persistToken(data.token);
+      setPasscodeInput('');
+      await fetchDashboardData(data.token);
     } catch {
-      setGlobalError('Network error while deleting record.');
+      setAuthError('Network error signing into Draftline Admin Console.');
     } finally {
-      setBusyId(null);
+      setAuthSubmitting(false);
     }
-  }
+  };
 
-  async function handleCreateEnquiry(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!adminToken) return;
-    setCreatingRecord(true);
-    setGlobalError('');
-    setGlobalNotice('');
+  // CRUD Action handlers wired to Admin views
+  const handleCreateEnquiry = async (payload: Record<string, unknown>): Promise<boolean> => {
     try {
       const res = await fetch('/api/admin/enquiries', {
         method: 'POST',
@@ -628,2236 +496,1186 @@ export function AdminPanelModal({ isOpen, onClose }: AdminPanelModalProps) {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${adminToken}`,
         },
-        body: JSON.stringify({
-          ...createForm,
-          quotedCostInr: createForm.quotedCostInr ? Number(createForm.quotedCostInr) : null,
-        }),
+        body: JSON.stringify(payload),
       });
-      const data = (await res.json()) as {
-        ok?: boolean;
-        error?: string;
-        enquiry?: AdminEnquiryItem;
-      };
-      if (!res.ok || !data.ok || !data.enquiry) {
-        setGlobalError(data.error || 'Unable to create record.');
-        return;
-      }
-      setShowCreateForm(false);
-      setCreateForm({
-        name: '',
-        email: '',
-        phone: '',
-        city: 'Bengaluru',
-        service: SERVICE_OPTIONS[0],
-        projectType: 'Build Custom Project',
-        quotationStatus: 'pending',
-        quotedCostInr: '',
-        deliveryDate: todayIsoDate(),
-        message: '',
-      });
-      setGlobalNotice(`Created new record ${data.enquiry.referenceId}.`);
-      await fetchAllDatabaseData(adminToken);
-    } catch {
-      setGlobalError('Network error while creating record.');
-    } finally {
-      setCreatingRecord(false);
-    }
-  }
-
-  async function handleDeleteLogin(loginId: string) {
-    if (!adminToken) return;
-    setBusyId(loginId);
-    setGlobalError('');
-    setGlobalNotice('');
-    try {
-      const res = await fetch(`/api/admin/logins/${encodeURIComponent(loginId)}`, {
-        method: 'DELETE',
-        headers: { Authorization: `Bearer ${adminToken}` },
-      });
-      const data = (await res.json()) as { ok?: boolean; error?: string };
+      const data = (await res.json()) as { ok?: boolean; error?: string; enquiry?: AdminEnquiryItem };
       if (!res.ok || !data.ok) {
-        setGlobalError(data.error || 'Unable to delete login entry.');
-        return;
+        showNotice(data.error || 'Unable to create enquiry.', true);
+        return false;
       }
-      setConfirmDeleteLoginId(null);
-      setGlobalNotice(`Deleted login record ${loginId}.`);
-      await fetchAllDatabaseData(adminToken);
+      showNotice(`Created record ${data.enquiry?.referenceId || ''}.`);
+      await fetchDashboardData();
+      return true;
     } catch {
-      setGlobalError('Network error while deleting login record.');
-    } finally {
-      setBusyId(null);
+      showNotice('Network error creating enquiry.', true);
+      return false;
     }
-  }
+  };
 
-  async function handleReleaseSlot(referenceId: string) {
-    if (!adminToken) return;
-    setBusyId(referenceId);
-    setGlobalError('');
-    setGlobalNotice('');
+  const handleStageChange = async (refId: string, enquiryStage: EnquiryStage) => {
+    setBusyId(refId);
     try {
-      const res = await fetch(`/api/admin/enquiries/${encodeURIComponent(referenceId)}`, {
+      const res = await fetch(`/api/admin/enquiries/${encodeURIComponent(refId)}`, {
         method: 'PATCH',
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${adminToken}`,
         },
-        body: JSON.stringify({ callDate: null, callSlot: null }),
+        body: JSON.stringify({ enquiryStage }),
       });
       const data = (await res.json()) as { ok?: boolean; error?: string };
       if (!res.ok || !data.ok) {
-        setGlobalError(data.error || 'Unable to release call slot.');
+        showNotice(data.error || 'Failed to update enquiry stage.', true);
         return;
       }
-      setGlobalNotice(`Released call slot for ${referenceId}.`);
-      await fetchAllDatabaseData(adminToken);
+      showNotice(`Updated ${refId} stage to "${enquiryStage}".`);
+      await fetchDashboardData();
     } catch {
-      setGlobalError('Network error while releasing call slot.');
+      showNotice('Network error updating enquiry stage.', true);
     } finally {
       setBusyId(null);
     }
-  }
+  };
 
-  async function handleResendEmail(referenceId: string) {
-    if (!adminToken) return;
-    setBusyId(`email-${referenceId}`);
-    setGlobalError('');
-    setGlobalNotice('');
+  const handleDeleteEnquiry = async (refId: string) => {
+    setBusyId(refId);
     try {
-      const res = await fetch(`/api/admin/emails/${encodeURIComponent(referenceId)}/resend`, {
-        method: 'POST',
+      const res = await fetch(`/api/admin/enquiries/${encodeURIComponent(refId)}`, {
+        method: 'DELETE',
         headers: { Authorization: `Bearer ${adminToken}` },
       });
-      const data = (await res.json()) as { ok?: boolean; error?: string; note?: string };
+      const data = (await res.json()) as { ok?: boolean; error?: string };
       if (!res.ok || !data.ok) {
-        setGlobalError(data.error || 'Unable to dispatch confirmation email.');
+        showNotice(data.error || 'Unable to delete enquiry.', true);
         return;
       }
-      setGlobalNotice(data.note || `Confirmation email processed for ${referenceId}.`);
-      await fetchAllDatabaseData(adminToken);
+      showNotice(`Deleted record ${refId}.`);
+      if (inspectingEnquiry?.referenceId === refId) setInspectingEnquiry(null);
+      if (managingQuotation?.referenceId === refId) setManagingQuotation(null);
+      await fetchDashboardData();
     } catch {
-      setGlobalError('Network error while sending email.');
+      showNotice('Network error deleting enquiry.', true);
     } finally {
       setBusyId(null);
     }
-  }
+  };
 
-  async function handleChangePasscode(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!adminToken) return;
-    setGlobalError('');
-    setGlobalNotice('');
-    if (newPassInput.trim().length < 8) {
-      setGlobalError('New passcode must be at least 8 characters.');
-      return;
-    }
-    if (newPassInput.trim() !== confirmPassInput.trim()) {
-      setGlobalError('New passcode and confirmation do not match.');
-      return;
-    }
-    setChangingPasscode(true);
+  const handleCreateQuotation = async (payload: Record<string, unknown>): Promise<boolean> => {
     try {
-      const res = await fetch('/api/admin/change-passcode', {
+      const res = await fetch('/api/admin/quotations', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${adminToken}`,
         },
-        body: JSON.stringify({
-          oldPasscode: oldPassInput.trim(),
-          newPasscode: newPassInput.trim(),
-        }),
+        body: JSON.stringify(payload),
       });
-      const data = (await res.json()) as { ok?: boolean; error?: string; message?: string };
+      const data = (await res.json()) as {
+        ok?: boolean;
+        error?: string;
+        quotation?: AdminEnquiryItem;
+      };
       if (!res.ok || !data.ok) {
-        setGlobalError(data.error || 'Unable to update admin passcode.');
+        showNotice(data.error || 'Unable to issue quotation.', true);
+        return false;
+      }
+      showNotice(`Issued quotation ${data.quotation?.referenceId || ''}.`);
+      await fetchDashboardData();
+      return true;
+    } catch {
+      showNotice('Network error creating quotation.', true);
+      return false;
+    }
+  };
+
+  const handleApproveQuotation = async (
+    refId: string,
+    costInr: number,
+    deliveryDate: string,
+  ) => {
+    setBusyId(refId);
+    try {
+      const res = await fetch(`/api/admin/quotations/${encodeURIComponent(refId)}/approve`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${adminToken}`,
+        },
+        body: JSON.stringify({ costInr, deliveryDate }),
+      });
+      const data = (await res.json()) as { ok?: boolean; error?: string };
+      if (!res.ok || !data.ok) {
+        showNotice(data.error || 'Unable to approve quotation.', true);
         return;
       }
-      setOldPassInput('');
-      setNewPassInput('');
-      setConfirmPassInput('');
-      setGlobalNotice(data.message || 'Admin passcode updated.');
+      showNotice(`Approved quotation ${refId} for ₹${costInr.toLocaleString('en-IN')}.`);
+      await fetchDashboardData();
     } catch {
-      setGlobalError('Network error while updating passcode.');
+      showNotice('Network error approving quotation.', true);
     } finally {
-      setChangingPasscode(false);
+      setBusyId(null);
     }
-  }
+  };
 
-  const quotationList = useMemo(
-    () => enquiries.filter((item) => isQuotationItem(item)),
-    [enquiries],
-  );
-
-  const filteredEnquiries = useMemo(() => {
-    const source = activeTab === 'quotations' ? quotationList : enquiries;
-    const q = searchQuery.trim().toLowerCase();
-    return source.filter((item) => {
-      if (serviceFilter !== 'all' && item.service !== serviceFilter) return false;
-      if (statusFilter !== 'all' && item.quotationStatus !== statusFilter) return false;
-      if (!q) return true;
-      const pincode = getEnquiryPincode(item).toLowerCase();
-      return (
-        item.referenceId.toLowerCase().includes(q) ||
-        item.name.toLowerCase().includes(q) ||
-        item.email.toLowerCase().includes(q) ||
-        item.phone.toLowerCase().includes(q) ||
-        item.whatsapp.toLowerCase().includes(q) ||
-        item.city.toLowerCase().includes(q) ||
-        item.address.toLowerCase().includes(q) ||
-        pincode.includes(q) ||
-        item.qualification.toLowerCase().includes(q) ||
-        item.qualificationStream.toLowerCase().includes(q) ||
-        item.organizationName.toLowerCase().includes(q) ||
-        item.service.toLowerCase().includes(q) ||
-        item.message.toLowerCase().includes(q)
-      );
-    });
-  }, [activeTab, enquiries, quotationList, searchQuery, serviceFilter, statusFilter]);
-
-  const filteredLogins = useMemo(() => {
-    const q = loginSearch.trim().toLowerCase();
-    if (!q) return logins;
-    return logins.filter(
-      (item) =>
-        item.loginId.toLowerCase().includes(q) ||
-        item.name.toLowerCase().includes(q) ||
-        item.email.toLowerCase().includes(q) ||
-        item.phone.toLowerCase().includes(q),
-    );
-  }, [logins, loginSearch]);
-
-  const slotsForSelectedDate = useMemo(() => {
-    const map = new Map<string, AdminEnquiryItem>();
-    for (const item of enquiries) {
-      if (item.callDate === slotDate && item.callSlot) {
-        map.set(item.callSlot, item);
+  const handleRejectQuotation = async (refId: string) => {
+    setBusyId(refId);
+    try {
+      const res = await fetch(`/api/admin/quotations/${encodeURIComponent(refId)}/reject`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${adminToken}`,
+        },
+      });
+      const data = (await res.json()) as { ok?: boolean; error?: string };
+      if (!res.ok || !data.ok) {
+        showNotice(data.error || 'Unable to reject quotation.', true);
+        return;
       }
+      showNotice(`Rejected quotation ${refId}.`);
+      await fetchDashboardData();
+    } catch {
+      showNotice('Network error rejecting quotation.', true);
+    } finally {
+      setBusyId(null);
     }
-    return map;
-  }, [enquiries, slotDate]);
+  };
 
-  function exportInTouchCsv() {
-    downloadCsvFile(
-      `draftline-in-touch-${todayIsoDate()}.csv`,
-      [
-        'Identity',
-        'Reference ID',
-        'Name',
-        'Phone',
-        'Email',
-        'WhatsApp Number',
-        'City',
-        'Address',
-        'Pincode',
-        'Your Profile',
-        'Your Field of Study / Work',
-        'Name of Organization',
-        'Service Required',
-        'Message',
-        'Submitted At',
-      ],
-      filteredEnquiries.map((item) => [
-        'IN TOUCH',
-        item.referenceId,
-        item.name,
-        item.phone,
-        item.email,
-        item.whatsapp,
-        item.city,
-        item.address,
-        getEnquiryPincode(item),
-        item.qualification,
-        item.qualificationStream,
-        item.organizationName,
-        item.service,
-        item.message,
-        item.submittedAt,
-      ]),
-    );
-  }
+  const handleResendReceipt = async (refId: string) => {
+    setBusyId(refId);
+    try {
+      const res = await fetch(`/api/admin/emails/${encodeURIComponent(refId)}/resend`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${adminToken}` },
+      });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        error?: string;
+        emailSent?: boolean;
+        note?: string;
+      };
+      if (!res.ok || !data.ok) {
+        showNotice(data.error || 'Unable to resend receipt email.', true);
+        return;
+      }
+      showNotice(data.note || `Receipt email triggered for ${refId}.`);
+      await fetchDashboardData();
+    } catch {
+      showNotice('Network error sending receipt.', true);
+    } finally {
+      setBusyId(null);
+    }
+  };
 
-  function exportEnquiriesCsv() {
-    downloadCsvFile(
-      `draftline-enquiries-${todayIsoDate()}.csv`,
-      [
-        'Reference ID',
-        'Name',
-        'Email',
-        'Phone',
-        'WhatsApp',
-        'City',
-        'Address',
-        'Pincode',
-        'Profile',
-        'Field of Study / Work',
-        'Organization',
-        'Service',
-        'Project Type',
-        'Quotation Status',
-        'Quoted Cost (INR)',
-        'Delivery Date',
-        'Fee Paid (INR)',
-        'Payment Method',
-        'Call Date',
-        'Call Slot',
-        'Message',
-        'Submitted At',
-      ],
-      filteredEnquiries.map((item) => [
-        item.referenceId,
-        item.name,
-        item.email,
-        item.phone,
-        item.whatsapp,
-        item.city,
-        item.address,
-        getEnquiryPincode(item),
-        item.qualification,
-        item.qualificationStream,
-        item.organizationName,
-        item.service,
-        item.projectType,
-        item.quotationStatus,
-        item.quotedCostInr ?? '',
-        item.deliveryDate ?? '',
-        item.feeInr ?? '',
-        item.paymentMethod ?? '',
-        item.callDate ?? '',
-        item.callSlot ?? '',
-        item.message,
-        item.submittedAt,
-      ]),
-    );
-  }
+  const handleToggleCustomerStatus = async (
+    customerKey: string,
+    nextStatus: 'Active' | 'Suspended',
+  ) => {
+    try {
+      const res = await fetch(
+        `/api/admin/customers/${encodeURIComponent(customerKey)}/status`,
+        {
+          method: 'PATCH',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${adminToken}`,
+          },
+          body: JSON.stringify({ status: nextStatus }),
+        },
+      );
+      const data = (await res.json()) as { ok?: boolean; error?: string };
+      if (!res.ok || !data.ok) {
+        showNotice(data.error || 'Unable to update customer status.', true);
+        return;
+      }
+      showNotice(`Customer account status updated to ${nextStatus}.`);
+      await fetchDashboardData();
+    } catch {
+      showNotice('Network error updating customer status.', true);
+    }
+  };
 
-  function exportLoginsCsv() {
-    downloadCsvFile(
-      `draftline-logins-${todayIsoDate()}.csv`,
-      ['Login ID', 'Name', 'Phone', 'Email', 'Logged In At'],
-      filteredLogins.map((item) => [
-        item.loginId,
-        item.name,
-        item.phone,
-        item.email,
-        item.loggedInAt,
-      ]),
-    );
-  }
+  const handleDeleteLogin = async (loginId: string) => {
+    setBusyId(loginId);
+    try {
+      const res = await fetch(`/api/admin/logins/${encodeURIComponent(loginId)}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${adminToken}` },
+      });
+      if (res.ok) {
+        showNotice(`Removed sign-in record ${loginId}.`);
+        await fetchDashboardData();
+      }
+    } catch {
+      showNotice('Network error deleting sign-in record.', true);
+    } finally {
+      setBusyId(null);
+    }
+  };
 
-  const pendingBadge = quotationList.filter(
-    (q) => q.quotationStatus === 'pending' || q.quotationStatus === 'none',
-  ).length;
+  const handleMarkNotificationRead = async (id: string) => {
+    try {
+      const res = await fetch('/api/admin/notifications/read', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${adminToken}`,
+        },
+        body: JSON.stringify({ id }),
+      });
+      if (res.ok) {
+        await fetchDashboardData();
+      }
+    } catch {
+      // Ignore network hiccup
+    }
+  };
 
-  return (
-    <AnimatePresence>
-      {isOpen && (
-        <motion.div
-          key="admin-console-backdrop"
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
-          transition={{ duration: 0.16 }}
-          onClick={() => {
-            if (!authSubmitting && !busyId && !savingEdit && !creatingRecord) onClose();
-          }}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-3 backdrop-blur-xs sm:p-5"
-        >
-          <motion.div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="admin-console-title"
-            initial={{ opacity: 0, y: 10, scale: 0.985 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 8, scale: 0.985 }}
-            transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
-            onClick={(e) => e.stopPropagation()}
-            className={`relative flex max-h-[92vh] w-full flex-col overflow-hidden border border-white/15 border-t-2 border-t-[#E15F09] bg-[#0B0B0D] text-white shadow-[0_28px_80px_rgba(0,0,0,0.85)] ${
-              adminToken ? 'max-w-6xl' : 'max-w-md'
-            }`}
-          >
-            {/* Header Bar */}
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 bg-[#121215] px-5 py-4 sm:px-6">
-              <div className="flex items-center gap-3">
-                <div className="flex h-8 w-8 items-center justify-center border border-[#C45308]/60 bg-[#C45308]/15">
-                  <Database className="h-4 w-4 text-[#EFA573]" aria-hidden="true" />
-                </div>
-                <div>
-                  <h2
-                    id="admin-console-title"
-                    className="font-display text-base font-bold tracking-tight text-white sm:text-lg"
-                  >
-                    {adminToken ? 'Draftline Database Console' : 'Admin Database Access'}
-                  </h2>
-                  {adminToken && overview && (
-                    <div className="mt-0.5 flex flex-wrap items-center gap-2 font-mono-tech text-[10px] uppercase tracking-wider text-[#B4B4B4]">
-                      <span
-                        className={`inline-flex items-center gap-1 ${
-                          overview.storage.supabaseSynced ? 'text-emerald-400' : 'text-[#EFA573]'
-                        }`}
-                      >
-                        <span
-                          className={`h-1.5 w-1.5 rounded-full ${
-                            overview.storage.supabaseSynced ? 'bg-emerald-400' : 'bg-[#E15F09]'
-                          }`}
-                        />
-                        {overview.storage.supabaseSynced
-                          ? 'Supabase Connected'
-                          : overview.storage.supabaseConfigured
-                            ? 'Local + Pending SQL Sync'
-                            : 'Local Server Storage'}
-                      </span>
-                      <span>·</span>
-                      <span>Mail: {overview.storage.emailProvider}</span>
-                    </div>
-                  )}
-                </div>
+  const handleMarkAllRead = async () => {
+    try {
+      const res = await fetch('/api/admin/notifications/read', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${adminToken}`,
+        },
+        body: JSON.stringify({ all: true }),
+      });
+      if (res.ok) {
+        showNotice('Marked all notifications as read.');
+        await fetchDashboardData();
+      }
+    } catch {
+      showNotice('Unable to mark notifications read.', true);
+    }
+  };
+
+  const navigateTo = useCallback((section: AdminNavSection) => {
+    setActiveSection(section);
+    if (CUSTOMER_MANAGEMENT_SECTIONS.has(section)) {
+      setCustomerGroupOpen(true);
+    }
+    setMobileNavOpen(false);
+    setBellOpen(false);
+    setProfileMenuOpen(false);
+  }, []);
+
+  if (!isOpen) return null;
+
+  /* --------------------------------------------------------------------------
+   * UNAUTHENTICATED LOGIN / FIRST-TIME SETUP VIEW
+   * ------------------------------------------------------------------------ */
+  if (!adminToken) {
+    return (
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Draftline Admin Authentication"
+        className="fixed inset-0 z-50 flex items-center justify-center bg-[#061318]/95 p-4 backdrop-blur-sm"
+      >
+        <div className="w-full max-w-md border border-[#1B3A45] bg-[#0B2027] shadow-[0_30px_80px_rgba(0,0,0,0.75)]">
+          <div className="flex items-center justify-between border-b border-[#16313B] bg-[#10171B] px-6 py-4">
+            <div className="flex items-center gap-3">
+              <div className="flex h-8 w-8 items-center justify-center border border-[#E15F09]/70 bg-[#C45308]/20">
+                <svg viewBox="0 0 24 24" className="h-4 w-4 text-[#EFA573]" fill="none" stroke="currentColor" strokeWidth="1.8">
+                  <path d="M4 4h11l5 5v11H4V4z" />
+                  <path d="M14 4v6h6" />
+                  <path d="M8 14h8M8 17h5" />
+                </svg>
               </div>
-
-              <div className="flex items-center gap-2">
-                {adminToken && (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => void fetchAllDatabaseData(adminToken)}
-                      disabled={loadingData}
-                      className="inline-flex h-8 cursor-pointer items-center gap-1.5 border border-white/15 bg-[#080808] px-2.5 text-xs font-medium text-[#D4D4D4] transition-colors hover:border-[#E15F09] hover:text-white disabled:opacity-50"
-                    >
-                      <RefreshCw
-                        className={`h-3.5 w-3.5 ${loadingData ? 'animate-spin' : ''}`}
-                        aria-hidden="true"
-                      />
-                      <span className="hidden sm:inline">Refresh</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handleAdminLogout}
-                      className="inline-flex h-8 cursor-pointer items-center gap-1.5 border border-white/15 bg-[#080808] px-2.5 text-xs font-medium text-[#D4D4D4] transition-colors hover:border-[#E15F09] hover:text-[#EFA573]"
-                    >
-                      <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span className="hidden sm:inline">Lock</span>
-                    </button>
-                  </>
-                )}
-                <button
-                  type="button"
-                  aria-label="Close admin panel"
-                  disabled={authSubmitting || Boolean(busyId) || savingEdit || creatingRecord}
-                  onClick={onClose}
-                  className="flex h-8 w-8 cursor-pointer items-center justify-center border border-white/15 bg-[#080808] text-[#B4B4B4] transition-colors hover:border-[#E15F09] hover:text-white disabled:opacity-50"
-                >
-                  <X className="h-4 w-4" aria-hidden="true" />
-                </button>
+              <div>
+                <div className="font-display text-sm font-bold tracking-wide text-white">
+                  DRAFTLINE
+                </div>
+                <div className="text-[11px] text-[#94A3B8]">Enterprise Operations Console</div>
               </div>
             </div>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close Admin Login"
+              className="cursor-pointer border border-[#1B3A45] p-1.5 text-[#94A3B8] hover:border-[#E15F09] hover:text-white"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
 
-            {!adminToken ? (
-              <form onSubmit={handleAdminAuth} className="space-y-4 p-6">
-                <p className="text-xs leading-relaxed text-[#B4B4B4]">
-                  {statusLoading
-                    ? 'Checking admin configuration...'
-                    : configured
-                      ? 'Enter your admin passcode to manage enquiries, quotation approvals, user logins, call slots, and confirmation emails.'
-                      : 'First-time setup: create a secure admin passcode (minimum 8 characters) to unlock the database management panel.'}
-                </p>
-
-                <div>
-                  <label
-                    htmlFor="admin-passcode"
-                    className="flex items-center gap-1.5 text-xs font-semibold tracking-wide text-[#D4D4D4]"
-                  >
-                    <KeyRound className="h-3.5 w-3.5 text-[#EFA573]" aria-hidden="true" />
-                    <span>{configured ? 'Admin Passcode' : 'Create Admin Passcode'}</span>
-                  </label>
-                  <input
-                    id="admin-passcode"
-                    type="password"
-                    required
-                    value={passcode}
-                    onChange={(e) => {
-                      setPasscode(e.target.value);
-                      if (authError) setAuthError('');
-                    }}
-                    placeholder={configured ? 'Enter passcode' : 'Minimum 8 characters'}
-                    className="mt-1.5 h-[42px] w-full border border-white/15 bg-[#070709] px-3.5 text-sm text-white placeholder:text-white/35 focus:border-[#E15F09] focus:outline-none focus:ring-1 focus:ring-[#E15F09]/30"
-                  />
+          <div className="p-6">
+            {checkingStatus ? (
+              <div className="flex items-center justify-center gap-2 py-8 text-xs text-[#94A3B8]">
+                <Loader2 className="h-4 w-4 animate-spin text-[#38BDF8]" />
+                <span>Checking console security state...</span>
+              </div>
+            ) : !configured ? (
+              <form onSubmit={handleBootstrap} className="space-y-4 text-xs">
+                <div className="flex items-start gap-2.5 border border-[#1E4350] bg-[#071A21] p-3 text-[#CBD5E1]">
+                  <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-[#38BDF8]" />
+                  <div>
+                    <div className="font-semibold text-white">Initialize Super Admin Access</div>
+                    <p className="mt-0.5 text-[11px] text-[#94A3B8]">
+                      Set an enterprise passcode (8+ characters) to protect Draftline customer, quotation, and payment records.
+                    </p>
+                  </div>
                 </div>
-
                 {authError && (
-                  <div
-                    role="alert"
-                    className="flex items-start gap-2.5 border border-[#FCA5A5]/45 bg-[#FCA5A5]/10 p-3 text-xs text-[#FEE2E2]"
-                  >
-                    <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[#FCA5A5]" aria-hidden="true" />
-                    <p>{authError}</p>
+                  <div className="flex items-center gap-2 border border-[#FB7185]/50 bg-[#2C0E16] px-3 py-2 text-[#FDA4AF]">
+                    <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                    <span>{authError}</span>
                   </div>
                 )}
-
+                <div>
+                  <label className="mb-1 block text-[11px] text-[#94A3B8]">
+                    Create Admin Passcode
+                  </label>
+                  <input
+                    type="password"
+                    required
+                    minLength={8}
+                    value={passcodeInput}
+                    onChange={(e) => setPasscodeInput(e.target.value)}
+                    placeholder="Minimum 8 characters"
+                    className="h-10 w-full border border-[#1B3A45] bg-[#071A21] px-3 text-white focus:border-[#E15F09] focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] text-[#94A3B8]">
+                    Confirm Admin Passcode
+                  </label>
+                  <input
+                    type="password"
+                    required
+                    minLength={8}
+                    value={confirmPasscodeInput}
+                    onChange={(e) => setConfirmPasscodeInput(e.target.value)}
+                    placeholder="Re-enter passcode"
+                    className="h-10 w-full border border-[#1B3A45] bg-[#071A21] px-3 text-white focus:border-[#E15F09] focus:outline-none"
+                  />
+                </div>
                 <button
                   type="submit"
-                  disabled={authSubmitting || statusLoading}
-                  className="inline-flex min-h-[42px] w-full cursor-pointer items-center justify-center gap-2 border border-[#EFA573]/30 bg-gradient-to-r from-[#C45308] via-[#D35908] to-[#C45308] px-5 py-2.5 text-sm font-bold text-white transition-all hover:from-[#E15F09] hover:to-[#E15F09] disabled:opacity-60"
+                  disabled={authSubmitting}
+                  className="flex h-10 w-full cursor-pointer items-center justify-center gap-2 border border-[#E15F09] bg-[#C45308] font-semibold text-white hover:bg-[#E15F09] disabled:opacity-60"
                 >
-                  {authSubmitting ? (
-                    <>
-                      <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-                      Verifying...
-                    </>
-                  ) : configured ? (
-                    'Unlock Database Console'
-                  ) : (
-                    'Save Passcode & Unlock Console'
-                  )}
+                  {authSubmitting && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                  <span>Configure &amp; Enter Console</span>
                 </button>
               </form>
             ) : (
-              <>
-                {/* Navigation Tabs */}
-                <div className="flex items-center gap-1 overflow-x-auto border-b border-white/10 bg-[#0F0F12] px-4 py-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden sm:px-6">
-                  {(
-                    [
-                      { id: 'overview', label: 'Overview', icon: Database },
-                      {
-                        id: 'intouch',
-                        label: `IN TOUCH (${enquiries.length})`,
-                        icon: FileText,
-                      },
-                      {
-                        id: 'enquiries',
-                        label: `Enquiries (${enquiries.length})`,
-                        icon: ShieldCheck,
-                      },
-                      {
-                        id: 'quotations',
-                        label: `Quotations${pendingBadge > 0 ? ` (${pendingBadge} pending)` : ''}`,
-                        icon: IndianRupee,
-                      },
-                      { id: 'logins', label: `Logins (${logins.length})`, icon: Users },
-                      { id: 'slots', label: 'Call Slots', icon: Clock },
-                      { id: 'emails', label: `Emails (${emails.length})`, icon: Mail },
-                      { id: 'settings', label: 'Settings', icon: Settings },
-                    ] as const
-                  ).map((tab) => {
-                    const Icon = tab.icon;
-                    const active = activeTab === tab.id;
-                    return (
-                      <button
-                        key={tab.id}
-                        type="button"
-                        onClick={() => {
-                          setActiveTab(tab.id);
-                          setGlobalError('');
-                          setGlobalNotice('');
-                        }}
-                        className={`inline-flex shrink-0 cursor-pointer items-center gap-1.5 border px-3 py-1.5 text-xs font-semibold transition-colors ${
-                          active
-                            ? 'border-[#E15F09] bg-[#C45308] text-white'
-                            : 'border-transparent bg-transparent text-[#B4B4B4] hover:border-white/15 hover:bg-white/5 hover:text-white'
-                        }`}
-                      >
-                        <Icon className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>{tab.label}</span>
-                      </button>
-                    );
-                  })}
+              <form onSubmit={handleSignIn} className="space-y-4 text-xs">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2 text-sm font-semibold text-white">
+                    <KeyRound className="h-4 w-4 text-[#EFA573]" />
+                    <span>Console Sign In</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setUseTeamEmailLogin((v) => !v);
+                      setAuthError('');
+                    }}
+                    className="cursor-pointer text-[11px] text-[#38BDF8] hover:underline"
+                  >
+                    {useTeamEmailLogin ? 'Use Super Admin Passcode' : 'Team Member Login'}
+                  </button>
                 </div>
 
-                {/* Main Scrollable Content Area */}
-                <div className="flex-1 overflow-y-auto p-5 sm:p-6">
-                  {globalError && (
-                    <div
-                      role="alert"
-                      className="mb-4 flex items-start justify-between gap-3 border border-[#FCA5A5]/45 bg-[#FCA5A5]/10 p-3 text-xs text-[#FEE2E2]"
-                    >
-                      <div className="flex items-start gap-2">
-                        <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[#FCA5A5]" />
-                        <span>{globalError}</span>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => setGlobalError('')}
-                        className="cursor-pointer text-[#FCA5A5] hover:text-white"
-                      >
-                        <X className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                  )}
-
-                  {globalNotice && (
-                    <div
-                      role="status"
-                      className="mb-4 flex items-start justify-between gap-3 border border-emerald-500/45 bg-emerald-500/10 p-3 text-xs text-emerald-200"
-                    >
-                      <div className="flex items-start gap-2">
-                        <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
-                        <span>{globalNotice}</span>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => setGlobalNotice('')}
-                        className="cursor-pointer text-emerald-300 hover:text-white"
-                      >
-                        <X className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                  )}
-
-                  {/* TAB 1: OVERVIEW */}
-                  {activeTab === 'overview' && (
-                    <div className="space-y-6">
-                      {overview?.storage.supabaseConfigured &&
-                        !overview.storage.supabaseSynced && (
-                          <div className="border border-[#E15F09]/50 bg-[#C45308]/10 p-4 text-xs leading-relaxed text-[#EFA573]">
-                            <p className="font-semibold text-white">
-                              Supabase Admin RPCs Pending Migration
-                            </p>
-                            <p className="mt-1 text-[#D4D4D4]">
-                              Run the updated <code className="font-mono-tech text-white">supabase/schema.sql</code> in your Supabase SQL Editor so remote Supabase reads, edits, approvals, and deletions sync live alongside local server storage.
-                            </p>
-                          </div>
-                        )}
-
-                      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
-                        {[
-                          {
-                            label: 'Total Enquiries',
-                            value: overview?.totalEnquiries ?? enquiries.length,
-                            sub: 'All submitted records',
-                          },
-                          {
-                            label: 'Pending Quotes',
-                            value: overview?.pendingQuotations ?? pendingBadge,
-                            sub: 'Awaiting cost & date',
-                            highlight: (overview?.pendingQuotations ?? pendingBadge) > 0,
-                          },
-                          {
-                            label: 'Approved Quotes',
-                            value: overview?.approvedQuotations ?? 0,
-                            sub: 'Ready for client payment',
-                          },
-                          {
-                            label: 'Paid Orders Revenue',
-                            value: `₹${(overview?.paidRevenueInr ?? 0).toLocaleString('en-IN')}`,
-                            sub: `${overview?.paidQuotations ?? 0} paid quotation(s)`,
-                          },
-                          {
-                            label: 'Booked Call Slots',
-                            value: overview?.bookedCallsCount ?? 0,
-                            sub: 'Active 1:1 schedule entries',
-                          },
-                          {
-                            label: 'User Logins',
-                            value: overview?.totalLogins ?? logins.length,
-                            sub: 'Registered client sessions',
-                          },
-                          {
-                            label: 'Email Receipts',
-                            value: overview?.totalEmails ?? emails.length,
-                            sub: 'Confirmation dispatches',
-                          },
-                          {
-                            label: 'Rejected Quotes',
-                            value: overview?.rejectedQuotations ?? 0,
-                            sub: 'Closed quotation requests',
-                          },
-                        ].map((card) => (
-                          <div
-                            key={card.label}
-                            className={`border p-4 ${
-                              card.highlight
-                                ? 'border-[#E15F09]/60 bg-[#C45308]/10'
-                                : 'border-white/10 bg-[#121215]'
-                            }`}
-                          >
-                            <div className="font-mono-tech text-[10px] uppercase tracking-wider text-[#B4B4B4]">
-                              {card.label}
-                            </div>
-                            <div className="mt-1.5 font-display text-2xl font-bold text-white">
-                              {card.value}
-                            </div>
-                            <div className="mt-1 text-[11px] text-[#9A9A9A]">{card.sub}</div>
-                          </div>
-                        ))}
-                      </div>
-
-                      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-                        <div className="border border-white/10 bg-[#121215] p-5">
-                          <h3 className="font-display text-sm font-bold text-white">
-                            Quick Database Actions
-                          </h3>
-                          <p className="mt-1 text-xs text-[#B4B4B4]">
-                            Jump directly to pending approvals, add manual database entries, or export CSV snapshots.
-                          </p>
-                          <div className="mt-4 flex flex-wrap gap-2">
-                            <button
-                              type="button"
-                              onClick={() => setActiveTab('intouch')}
-                              className="inline-flex cursor-pointer items-center gap-1.5 border border-[#E15F09] bg-[#C45308] px-3 py-2 text-xs font-semibold text-white hover:bg-[#E15F09]"
-                            >
-                              <FileText className="h-3.5 w-3.5" />
-                              <span>IN TOUCH Records ({enquiries.length})</span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setActiveTab('quotations');
-                                setStatusFilter('pending');
-                              }}
-                              className="inline-flex cursor-pointer items-center gap-1.5 border border-white/15 bg-[#080808] px-3 py-2 text-xs font-semibold text-white hover:border-[#E15F09]"
-                            >
-                              <IndianRupee className="h-3.5 w-3.5 text-[#EFA573]" />
-                              <span>Review Pending Quotations ({pendingBadge})</span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setActiveTab('enquiries');
-                                setShowCreateForm(true);
-                              }}
-                              className="inline-flex cursor-pointer items-center gap-1.5 border border-white/15 bg-[#080808] px-3 py-2 text-xs font-semibold text-white hover:border-[#E15F09]"
-                            >
-                              <Plus className="h-3.5 w-3.5 text-[#EFA573]" />
-                              <span>Add New Enquiry</span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={exportEnquiriesCsv}
-                              className="inline-flex cursor-pointer items-center gap-1.5 border border-white/15 bg-[#080808] px-3 py-2 text-xs font-semibold text-[#D4D4D4] hover:border-white/40 hover:text-white"
-                            >
-                              <Download className="h-3.5 w-3.5 text-[#EFA573]" />
-                              <span>Export Enquiries CSV</span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={exportLoginsCsv}
-                              className="inline-flex cursor-pointer items-center gap-1.5 border border-white/15 bg-[#080808] px-3 py-2 text-xs font-semibold text-[#D4D4D4] hover:border-white/40 hover:text-white"
-                            >
-                              <Download className="h-3.5 w-3.5 text-[#EFA573]" />
-                              <span>Export Logins CSV</span>
-                            </button>
-                          </div>
-                        </div>
-
-                        <div className="border border-white/10 bg-[#121215] p-5">
-                          <h3 className="font-display text-sm font-bold text-white">
-                            Storage & Mail Diagnostics
-                          </h3>
-                          <dl className="mt-3 space-y-2 text-xs">
-                            <div className="flex justify-between border-b border-white/5 pb-1.5">
-                              <dt className="text-[#9A9A9A]">Supabase Env</dt>
-                              <dd className="font-mono-tech text-white">
-                                {overview?.storage.supabaseConfigured ? 'Configured' : 'Not Set'}
-                              </dd>
-                            </div>
-                            <div className="flex justify-between border-b border-white/5 pb-1.5">
-                              <dt className="text-[#9A9A9A]">Supabase Remote Sync</dt>
-                              <dd className="font-mono-tech text-white">
-                                {overview?.storage.supabaseSynced ? 'Active' : 'Fallback Only'}
-                              </dd>
-                            </div>
-                            <div className="flex justify-between border-b border-white/5 pb-1.5">
-                              <dt className="text-[#9A9A9A]">Email Transport</dt>
-                              <dd className="font-mono-tech uppercase text-[#EFA573]">
-                                {overview?.storage.emailProvider || 'log-only'}
-                              </dd>
-                            </div>
-                            <div className="flex justify-between border-b border-white/5 pb-1.5">
-                              <dt className="text-[#9A9A9A]">Razorpay Gateway</dt>
-                              <dd className="font-mono-tech uppercase text-white">
-                                {overview?.storage.razorpayConfigured
-                                  ? overview.storage.razorpayMode === 'test'
-                                    ? 'Test Mode'
-                                    : 'Live Mode'
-                                  : 'Not Set'}
-                              </dd>
-                            </div>
-                            <div className="flex justify-between">
-                              <dt className="text-[#9A9A9A]">Passcode Source</dt>
-                              <dd className="font-mono-tech uppercase text-white">
-                                {overview?.storage.passcodeSource || 'configured'}
-                              </dd>
-                            </div>
-                          </dl>
-                        </div>
-                      </div>
-                    </div>
-                  )}
-
-                  {/* TAB 2: IN TOUCH (GET IN TOUCH CONTACT FIELDS) */}
-                  {activeTab === 'intouch' && (
-                    <div className="space-y-4">
-                      <div className="flex flex-wrap items-center justify-between gap-3 border border-[#C45308]/50 bg-[#121215] p-4">
-                        <div className="flex items-center gap-3">
-                          <span className="border border-[#E15F09] bg-[#C45308] px-2.5 py-1 font-mono-tech text-[11px] font-bold tracking-widest text-white">
-                            IN TOUCH
-                          </span>
-                          <div>
-                            <h3 className="font-display text-sm font-bold text-white">
-                              Contact Form Submissions
-                            </h3>
-                            <p className="text-[11px] text-[#9A9A9A]">
-                              Complete client details submitted from the Get In Touch form.
-                            </p>
-                          </div>
-                        </div>
-
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="font-mono-tech text-[11px] text-[#9A9A9A]">
-                            {filteredEnquiries.length} record
-                            {filteredEnquiries.length === 1 ? '' : 's'}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={exportInTouchCsv}
-                            className="inline-flex h-9 cursor-pointer items-center gap-1.5 border border-white/15 bg-[#080808] px-3 text-xs font-medium text-[#D4D4D4] hover:border-[#E15F09] hover:text-white"
-                          >
-                            <Download className="h-3.5 w-3.5 text-[#EFA573]" />
-                            <span>Export IN TOUCH CSV</span>
-                          </button>
-                        </div>
-                      </div>
-
-                      {/* Search & Service Filter */}
-                      <div className="flex flex-wrap items-center gap-2">
-                        <div className="relative min-w-full flex-1 sm:min-w-[220px] sm:max-w-sm">
-                          <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#9A9A9A]" />
-                          <input
-                            type="text"
-                            value={searchQuery}
-                            onChange={(e) => setSearchQuery(e.target.value)}
-                            placeholder="Search name, email, phone, pincode, organization..."
-                            className="h-9 w-full border border-white/15 bg-[#070709] pl-8 pr-3 text-xs text-white placeholder:text-white/35 focus:border-[#E15F09] focus:outline-none"
-                          />
-                        </div>
-
-                        <select
-                          aria-label="Filter IN TOUCH records by service"
-                          value={serviceFilter}
-                          onChange={(e) => setServiceFilter(e.target.value)}
-                          className="h-9 border border-white/15 bg-[#070709] px-2.5 text-xs text-white focus:border-[#E15F09] focus:outline-none"
-                        >
-                          <option value="all">All Services</option>
-                          {SERVICE_OPTIONS.map((svc) => (
-                            <option key={svc} value={svc}>
-                              {svc}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-
-                      {loadingData && enquiries.length === 0 ? (
-                        <div className="flex items-center justify-center gap-2 border border-white/10 bg-[#121215] py-12 text-xs text-[#B4B4B4]">
-                          <Loader2 className="h-4 w-4 animate-spin text-[#EFA573]" />
-                          <span>Loading IN TOUCH records...</span>
-                        </div>
-                      ) : filteredEnquiries.length === 0 ? (
-                        <div className="border border-white/10 bg-[#121215] p-8 text-center text-xs text-[#9A9A9A]">
-                          No IN TOUCH submissions match your current search or filter.
-                        </div>
-                      ) : (
-                        <div className="space-y-3">
-                          {filteredEnquiries.map((item) => {
-                            const pincode = getEnquiryPincode(item);
-                            const isBusy = busyId === item.referenceId;
-                            const isConfirmingDelete = confirmDeleteRef === item.referenceId;
-
-                            return (
-                              <div
-                                key={`intouch-${item.referenceId}`}
-                                className="border border-white/12 border-l-2 border-l-[#E15F09] bg-[#121215] p-4"
-                              >
-                                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2.5">
-                                  <div className="flex flex-wrap items-center gap-2">
-                                    <span className="border border-[#E15F09] bg-[#C45308] px-2 py-0.5 font-mono-tech text-[10px] font-bold tracking-wider text-white">
-                                      IN TOUCH
-                                    </span>
-                                    <span className="border border-[#C45308]/60 bg-[#C45308]/15 px-2 py-0.5 font-mono-tech text-[11px] font-semibold text-[#EFA573]">
-                                      {item.referenceId}
-                                    </span>
-                                    <span className="text-xs font-semibold text-white">
-                                      {item.service}
-                                    </span>
-                                  </div>
-                                  <div className="flex items-center gap-2">
-                                    <span className="font-mono-tech text-[10px] text-[#8E8E95]">
-                                      {formatDateTime(item.submittedAt)}
-                                    </span>
-                                    <button
-                                      type="button"
-                                      onClick={() => openEditDrawer(item)}
-                                      className="inline-flex cursor-pointer items-center gap-1 border border-white/15 bg-[#080808] px-2.5 py-1 text-[11px] font-medium text-[#D4D4D4] hover:border-[#E15F09] hover:text-white"
-                                    >
-                                      <Edit3 className="h-3 w-3 text-[#EFA573]" />
-                                      <span>Edit</span>
-                                    </button>
-                                    {!isConfirmingDelete ? (
-                                      <button
-                                        type="button"
-                                        disabled={isBusy}
-                                        onClick={() => setConfirmDeleteRef(item.referenceId)}
-                                        className="inline-flex cursor-pointer items-center gap-1 border border-white/10 px-2 py-1 text-[11px] text-[#9A9A9A] hover:border-[#FCA5A5]/60 hover:text-[#FCA5A5]"
-                                      >
-                                        <Trash2 className="h-3 w-3" />
-                                      </button>
-                                    ) : (
-                                      <div className="flex items-center gap-1">
-                                        <button
-                                          type="button"
-                                          disabled={isBusy}
-                                          onClick={() =>
-                                            void handleDeleteEnquiry(item.referenceId)
-                                          }
-                                          className="cursor-pointer border border-red-500 bg-red-600/80 px-2 py-1 text-[10px] font-semibold text-white"
-                                        >
-                                          Confirm
-                                        </button>
-                                        <button
-                                          type="button"
-                                          onClick={() => setConfirmDeleteRef(null)}
-                                          className="cursor-pointer border border-white/15 px-2 py-1 text-[10px] text-[#B4B4B4]"
-                                        >
-                                          Cancel
-                                        </button>
-                                      </div>
-                                    )}
-                                  </div>
-                                </div>
-
-                                <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
-                                  <div className="border border-white/8 bg-[#09090B] px-3 py-2">
-                                    <div className="font-mono-tech text-[10px] uppercase tracking-wider text-[#8E8E95]">
-                                      Name
-                                    </div>
-                                    <div className="mt-0.5 text-xs font-semibold text-white">
-                                      {item.name || '—'}
-                                    </div>
-                                  </div>
-                                  <div className="border border-white/8 bg-[#09090B] px-3 py-2">
-                                    <div className="font-mono-tech text-[10px] uppercase tracking-wider text-[#8E8E95]">
-                                      Phone
-                                    </div>
-                                    <div className="mt-0.5 text-xs font-semibold text-white">
-                                      {item.phone || '—'}
-                                    </div>
-                                  </div>
-                                  <div className="border border-white/8 bg-[#09090B] px-3 py-2">
-                                    <div className="font-mono-tech text-[10px] uppercase tracking-wider text-[#8E8E95]">
-                                      Email
-                                    </div>
-                                    <div className="mt-0.5 break-all text-xs font-medium text-white">
-                                      {item.email || '—'}
-                                    </div>
-                                  </div>
-                                  <div className="border border-white/8 bg-[#09090B] px-3 py-2">
-                                    <div className="font-mono-tech text-[10px] uppercase tracking-wider text-[#8E8E95]">
-                                      WhatsApp Number
-                                    </div>
-                                    <div className="mt-0.5 text-xs text-[#E8E6E6]">
-                                      {item.whatsapp || '—'}
-                                    </div>
-                                  </div>
-                                  <div className="border border-white/8 bg-[#09090B] px-3 py-2">
-                                    <div className="font-mono-tech text-[10px] uppercase tracking-wider text-[#8E8E95]">
-                                      City
-                                    </div>
-                                    <div className="mt-0.5 text-xs text-[#E8E6E6]">
-                                      {item.city || '—'}
-                                    </div>
-                                  </div>
-                                  <div className="border border-white/8 bg-[#09090B] px-3 py-2">
-                                    <div className="font-mono-tech text-[10px] uppercase tracking-wider text-[#8E8E95]">
-                                      Pincode
-                                    </div>
-                                    <div className="mt-0.5 font-mono-tech text-xs font-semibold text-[#EFA573]">
-                                      {pincode || '—'}
-                                    </div>
-                                  </div>
-                                  <div className="border border-white/8 bg-[#09090B] px-3 py-2 sm:col-span-2 lg:col-span-3">
-                                    <div className="font-mono-tech text-[10px] uppercase tracking-wider text-[#8E8E95]">
-                                      Address
-                                    </div>
-                                    <div className="mt-0.5 text-xs text-[#E8E6E6]">
-                                      {item.address || '—'}
-                                    </div>
-                                  </div>
-                                  <div className="border border-white/8 bg-[#09090B] px-3 py-2">
-                                    <div className="font-mono-tech text-[10px] uppercase tracking-wider text-[#8E8E95]">
-                                      Your Profile
-                                    </div>
-                                    <div className="mt-0.5 text-xs text-[#E8E6E6]">
-                                      {item.qualification || '—'}
-                                    </div>
-                                  </div>
-                                  <div className="border border-white/8 bg-[#09090B] px-3 py-2">
-                                    <div className="font-mono-tech text-[10px] uppercase tracking-wider text-[#8E8E95]">
-                                      Field of Study / Work
-                                    </div>
-                                    <div className="mt-0.5 text-xs text-[#E8E6E6]">
-                                      {item.qualificationStream || '—'}
-                                    </div>
-                                  </div>
-                                  <div className="border border-white/8 bg-[#09090B] px-3 py-2">
-                                    <div className="font-mono-tech text-[10px] uppercase tracking-wider text-[#8E8E95]">
-                                      Name of Organization
-                                    </div>
-                                    <div className="mt-0.5 text-xs text-[#E8E6E6]">
-                                      {item.organizationName || '—'}
-                                    </div>
-                                  </div>
-                                  <div className="border border-white/8 bg-[#09090B] px-3 py-2 sm:col-span-2 lg:col-span-3">
-                                    <div className="font-mono-tech text-[10px] uppercase tracking-wider text-[#8E8E95]">
-                                      Message
-                                    </div>
-                                    <div className="mt-0.5 whitespace-pre-wrap text-xs leading-relaxed text-white">
-                                      {item.message || '—'}
-                                    </div>
-                                  </div>
-                                </div>
-                              </div>
-                            );
-                          })}
-                        </div>
-                      )}
-                    </div>
-                  )}
-
-                  {/* TAB 3 & 4: ENQUIRIES & QUOTATIONS */}
-                  {(activeTab === 'enquiries' || activeTab === 'quotations') && (
-                    <div className="space-y-4">
-                      {/* Controls Bar */}
-                      <div className="flex flex-wrap items-center justify-between gap-3">
-                        <div className="flex flex-1 flex-wrap items-center gap-2">
-                          <div className="relative min-w-full flex-1 sm:min-w-[210px] sm:max-w-xs">
-                            <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#9A9A9A]" />
-                            <input
-                              type="text"
-                              value={searchQuery}
-                              onChange={(e) => setSearchQuery(e.target.value)}
-                              placeholder="Search Ref ID, name, email, phone..."
-                              className="h-9 w-full border border-white/15 bg-[#070709] pl-8 pr-3 text-xs text-white placeholder:text-white/35 focus:border-[#E15F09] focus:outline-none"
-                            />
-                          </div>
-
-                          <select
-                            aria-label="Filter by service"
-                            value={serviceFilter}
-                            onChange={(e) => setServiceFilter(e.target.value)}
-                            className="h-9 border border-white/15 bg-[#070709] px-2.5 text-xs text-white focus:border-[#E15F09] focus:outline-none"
-                          >
-                            <option value="all">All Services</option>
-                            {SERVICE_OPTIONS.map((svc) => (
-                              <option key={svc} value={svc}>
-                                {svc}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-
-                        <div className="flex flex-wrap items-center gap-2">
-                          <button
-                            type="button"
-                            onClick={() => setShowCreateForm((v) => !v)}
-                            className="inline-flex h-9 cursor-pointer items-center gap-1.5 border border-[#E15F09] bg-[#C45308] px-3 text-xs font-semibold text-white hover:bg-[#E15F09]"
-                          >
-                            <Plus className="h-3.5 w-3.5" />
-                            <span>{showCreateForm ? 'Close Form' : 'Add Record'}</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={exportEnquiriesCsv}
-                            className="inline-flex h-9 cursor-pointer items-center gap-1.5 border border-white/15 bg-[#080808] px-3 text-xs font-medium text-[#D4D4D4] hover:border-white/40 hover:text-white"
-                          >
-                            <Download className="h-3.5 w-3.5 text-[#EFA573]" />
-                            <span>CSV</span>
-                          </button>
-                        </div>
-                      </div>
-
-                      {/* Status Filter Pills */}
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex flex-wrap gap-1.5">
-                          {(
-                            activeTab === 'quotations'
-                              ? (['all', 'pending', 'approved', 'paid', 'rejected'] as const)
-                              : (['all', 'pending', 'approved', 'paid', 'rejected', 'none'] as const)
-                          ).map((st) => (
-                            <button
-                              key={st}
-                              type="button"
-                              onClick={() => setStatusFilter(st)}
-                              className={`cursor-pointer border px-2.5 py-1 font-mono-tech text-[10px] uppercase tracking-wider transition-colors ${
-                                statusFilter === st
-                                  ? 'border-[#E15F09] bg-[#C45308] text-white'
-                                  : 'border-white/15 bg-[#121215] text-[#B4B4B4] hover:border-white/35 hover:text-white'
-                              }`}
-                            >
-                              {st === 'none' ? 'Standard' : st}
-                            </button>
-                          ))}
-                        </div>
-                        <span className="font-mono-tech text-[11px] text-[#9A9A9A]">
-                          {filteredEnquiries.length} record{filteredEnquiries.length === 1 ? '' : 's'}
-                        </span>
-                      </div>
-
-                      {/* Add New Enquiry / Quotation Panel */}
-                      {showCreateForm && (
-                        <form
-                          onSubmit={handleCreateEnquiry}
-                          className="space-y-3 border border-[#C45308]/60 bg-[#121215] p-4"
-                        >
-                          <div className="flex items-center justify-between border-b border-white/10 pb-2">
-                            <h3 className="font-display text-sm font-bold text-white">
-                              Create New Database Record
-                            </h3>
-                            <button
-                              type="button"
-                              onClick={() => setShowCreateForm(false)}
-                              className="cursor-pointer text-xs text-[#9A9A9A] hover:text-white"
-                            >
-                              Cancel
-                            </button>
-                          </div>
-                          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                            <input
-                              type="text"
-                              required
-                              placeholder="Full Name *"
-                              value={createForm.name}
-                              onChange={(e) =>
-                                setCreateForm((p) => ({ ...p, name: e.target.value }))
-                              }
-                              className="h-9 border border-white/15 bg-[#070709] px-3 text-xs text-white focus:border-[#E15F09] focus:outline-none"
-                            />
-                            <input
-                              type="email"
-                              required
-                              placeholder="Email Address *"
-                              value={createForm.email}
-                              onChange={(e) =>
-                                setCreateForm((p) => ({ ...p, email: e.target.value }))
-                              }
-                              className="h-9 border border-white/15 bg-[#070709] px-3 text-xs text-white focus:border-[#E15F09] focus:outline-none"
-                            />
-                            <input
-                              type="tel"
-                              required
-                              placeholder="10-Digit Phone *"
-                              value={createForm.phone}
-                              onChange={(e) =>
-                                setCreateForm((p) => ({ ...p, phone: e.target.value }))
-                              }
-                              className="h-9 border border-white/15 bg-[#070709] px-3 text-xs text-white focus:border-[#E15F09] focus:outline-none"
-                            />
-                            <select
-                              value={createForm.service}
-                              onChange={(e) =>
-                                setCreateForm((p) => ({ ...p, service: e.target.value }))
-                              }
-                              className="h-9 border border-white/15 bg-[#070709] px-3 text-xs text-white focus:border-[#E15F09] focus:outline-none"
-                            >
-                              {SERVICE_OPTIONS.map((svc) => (
-                                <option key={svc} value={svc}>
-                                  {svc}
-                                </option>
-                              ))}
-                            </select>
-                            <select
-                              value={createForm.quotationStatus}
-                              onChange={(e) =>
-                                setCreateForm((p) => ({
-                                  ...p,
-                                  quotationStatus: e.target.value as QuotationStatus,
-                                }))
-                              }
-                              className="h-9 border border-white/15 bg-[#070709] px-3 text-xs text-white focus:border-[#E15F09] focus:outline-none"
-                            >
-                              <option value="pending">Quotation: Pending</option>
-                              <option value="approved">Quotation: Approved</option>
-                              <option value="paid">Quotation: Paid</option>
-                              <option value="none">Standard Enquiry (None)</option>
-                            </select>
-                            <input
-                              type="text"
-                              placeholder="City"
-                              value={createForm.city}
-                              onChange={(e) =>
-                                setCreateForm((p) => ({ ...p, city: e.target.value }))
-                              }
-                              className="h-9 border border-white/15 bg-[#070709] px-3 text-xs text-white focus:border-[#E15F09] focus:outline-none"
-                            />
-                          </div>
-                          {(createForm.quotationStatus === 'approved' ||
-                            createForm.quotationStatus === 'paid') && (
-                            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                              <input
-                                type="number"
-                                min={1}
-                                required
-                                placeholder="Cost (INR) *"
-                                value={createForm.quotedCostInr}
-                                onChange={(e) =>
-                                  setCreateForm((p) => ({ ...p, quotedCostInr: e.target.value }))
-                                }
-                                className="h-9 border border-white/15 bg-[#070709] px-3 text-xs text-white focus:border-[#E15F09] focus:outline-none"
-                              />
-                              <input
-                                type="date"
-                                required
-                                value={createForm.deliveryDate}
-                                onChange={(e) =>
-                                  setCreateForm((p) => ({ ...p, deliveryDate: e.target.value }))
-                                }
-                                className="h-9 border border-white/15 bg-[#070709] px-3 text-xs text-white [color-scheme:dark] focus:border-[#E15F09] focus:outline-none"
-                              />
-                            </div>
-                          )}
-                          <textarea
-                            required
-                            rows={2}
-                            placeholder="Project brief or requirement details *"
-                            value={createForm.message}
-                            onChange={(e) =>
-                              setCreateForm((p) => ({ ...p, message: e.target.value }))
-                            }
-                            className="w-full border border-white/15 bg-[#070709] p-2.5 text-xs text-white focus:border-[#E15F09] focus:outline-none"
-                          />
-                          <div className="flex justify-end">
-                            <button
-                              type="submit"
-                              disabled={creatingRecord}
-                              className="inline-flex cursor-pointer items-center gap-1.5 border border-[#E15F09] bg-[#C45308] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#E15F09] disabled:opacity-50"
-                            >
-                              {creatingRecord ? (
-                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                              ) : (
-                                <Plus className="h-3.5 w-3.5" />
-                              )}
-                              <span>Save Record</span>
-                            </button>
-                          </div>
-                        </form>
-                      )}
-
-                      {/* Records List */}
-                      {loadingData && enquiries.length === 0 ? (
-                        <div className="flex items-center justify-center gap-2 border border-white/10 bg-[#121215] py-12 text-xs text-[#B4B4B4]">
-                          <Loader2 className="h-4 w-4 animate-spin text-[#EFA573]" />
-                          <span>Loading database records...</span>
-                        </div>
-                      ) : filteredEnquiries.length === 0 ? (
-                        <div className="border border-white/10 bg-[#121215] p-8 text-center text-xs text-[#9A9A9A]">
-                          No enquiries match your current search or filter.
-                        </div>
-                      ) : (
-                        <div className="space-y-2.5">
-                          {filteredEnquiries.map((item) => {
-                            const isApprovingThis = approvingRef === item.referenceId;
-                            const isBusy = busyId === item.referenceId;
-                            const isConfirmingDelete = confirmDeleteRef === item.referenceId;
-                            const canQuoteApprove =
-                              isQuotationItem(item) &&
-                              item.quotationStatus !== 'paid' &&
-                              item.quotationStatus !== 'rejected';
-
-                            return (
-                              <div
-                                key={item.referenceId}
-                                className="border border-white/10 bg-[#121215] p-4 transition-colors hover:border-white/25"
-                              >
-                                <div className="flex flex-wrap items-start justify-between gap-2">
-                                  <div className="min-w-0 flex-1">
-                                    <div className="flex flex-wrap items-center gap-2">
-                                      <span className="border border-[#C45308]/60 bg-[#C45308]/15 px-2 py-0.5 font-mono-tech text-[11px] font-semibold text-[#EFA573]">
-                                        {item.referenceId}
-                                      </span>
-                                      <span className="text-sm font-bold text-white">
-                                        {item.projectType
-                                          ? `${item.service} · ${item.projectType}`
-                                          : item.service}
-                                      </span>
-                                      {item.selectedProjectTitle && (
-                                        <span className="text-xs text-[#EFA573]">
-                                          ({item.selectedProjectTitle})
-                                        </span>
-                                      )}
-                                    </div>
-                                    <p className="mt-1 text-xs text-[#D4D4D4]">
-                                      <span className="font-semibold text-white">{item.name}</span> ·{' '}
-                                      {item.email} · {item.phone}
-                                      {item.city ? ` · ${item.city}` : ''}
-                                    </p>
-                                    <p className="mt-1 line-clamp-2 text-xs text-[#9A9A9A]">
-                                      {item.message}
-                                    </p>
-                                  </div>
-
-                                  <div className="flex flex-col items-end gap-1">
-                                    <span
-                                      className={`border px-2 py-0.5 font-mono-tech text-[10px] uppercase tracking-wider ${
-                                        item.quotationStatus === 'paid'
-                                          ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-300'
-                                          : item.quotationStatus === 'approved'
-                                            ? 'border-[#E15F09] bg-[#C45308]/25 text-[#EFA573]'
-                                            : item.quotationStatus === 'rejected'
-                                              ? 'border-[#FCA5A5]/50 bg-[#FCA5A5]/10 text-[#FCA5A5]'
-                                              : item.quotationStatus === 'pending'
-                                                ? 'border-amber-400/50 bg-amber-400/15 text-amber-200'
-                                                : 'border-white/20 bg-white/5 text-[#B4B4B4]'
-                                      }`}
-                                    >
-                                      {item.quotationStatus === 'none'
-                                        ? 'standard'
-                                        : item.quotationStatus}
-                                    </span>
-                                    <span className="font-mono-tech text-[10px] text-[#7A7A7A]">
-                                      {formatDateTime(item.submittedAt)}
-                                    </span>
-                                  </div>
-                                </div>
-
-                                {(item.quotedCostInr ||
-                                  item.feeInr ||
-                                  item.deliveryDate ||
-                                  item.callDate) && (
-                                  <div className="mt-2.5 flex flex-wrap items-center gap-4 border-t border-white/10 pt-2 text-xs text-[#E8E6E6]">
-                                    {(item.quotedCostInr ?? item.feeInr) && (
-                                      <span className="inline-flex items-center gap-1 font-semibold">
-                                        <IndianRupee className="h-3.5 w-3.5 text-[#EFA573]" />
-                                        {(item.quotedCostInr ?? item.feeInr)!.toLocaleString(
-                                          'en-IN',
-                                        )}
-                                        {item.paymentMethod ? ` (${item.paymentMethod})` : ''}
-                                      </span>
-                                    )}
-                                    {item.deliveryDate && (
-                                      <span className="inline-flex items-center gap-1.5">
-                                        <Calendar className="h-3.5 w-3.5 text-[#EFA573]" />
-                                        Delivery: {item.deliveryDate}
-                                      </span>
-                                    )}
-                                    {item.callDate && item.callSlot && (
-                                      <span className="inline-flex items-center gap-1.5 text-[#D4D4D4]">
-                                        <Clock className="h-3.5 w-3.5 text-[#EFA573]" />
-                                        {item.callDate} · {item.callSlot}
-                                      </span>
-                                    )}
-                                  </div>
-                                )}
-
-                                {/* Action Row */}
-                                {!isApprovingThis && (
-                                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-2.5">
-                                    <div className="flex flex-wrap items-center gap-2">
-                                      {canQuoteApprove && (
-                                        <>
-                                          <button
-                                            type="button"
-                                            disabled={isBusy}
-                                            onClick={() => {
-                                              setApprovingRef(item.referenceId);
-                                              setCostInput(
-                                                item.quotedCostInr
-                                                  ? String(item.quotedCostInr)
-                                                  : '',
-                                              );
-                                              setDateInput(item.deliveryDate || todayIsoDate());
-                                              setGlobalError('');
-                                            }}
-                                            className="inline-flex cursor-pointer items-center gap-1 border border-[#E15F09] bg-[#C45308] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#E15F09] disabled:opacity-50"
-                                          >
-                                            <Check className="h-3 w-3" />
-                                            <span>
-                                              {item.quotationStatus === 'approved'
-                                                ? 'Update Quote'
-                                                : 'Approve'}
-                                            </span>
-                                          </button>
-                                          <button
-                                            type="button"
-                                            disabled={isBusy}
-                                            onClick={() => void handleReject(item.referenceId)}
-                                            className="inline-flex cursor-pointer items-center gap-1 border border-white/15 bg-[#080808] px-2.5 py-1 text-[11px] font-semibold text-[#FCA5A5] hover:border-[#FCA5A5] disabled:opacity-50"
-                                          >
-                                            <X className="h-3 w-3" />
-                                            <span>Reject</span>
-                                          </button>
-                                        </>
-                                      )}
-
-                                      <button
-                                        type="button"
-                                        onClick={() => openEditDrawer(item)}
-                                        className="inline-flex cursor-pointer items-center gap-1 border border-white/15 bg-[#080808] px-2.5 py-1 text-[11px] font-medium text-[#D4D4D4] hover:border-[#E15F09] hover:text-white"
-                                      >
-                                        <Edit3 className="h-3 w-3 text-[#EFA573]" />
-                                        <span>Edit / Inspect</span>
-                                      </button>
-
-                                      {(item.quotationStatus === 'paid' ||
-                                        (item.feeInr && item.feeInr > 0)) && (
-                                        <button
-                                          type="button"
-                                          disabled={busyId === `email-${item.referenceId}`}
-                                          onClick={() => void handleResendEmail(item.referenceId)}
-                                          className="inline-flex cursor-pointer items-center gap-1 border border-white/15 bg-[#080808] px-2.5 py-1 text-[11px] font-medium text-[#D4D4D4] hover:border-[#E15F09] hover:text-white disabled:opacity-50"
-                                        >
-                                          <Send className="h-3 w-3 text-[#EFA573]" />
-                                          <span>
-                                            {item.confirmationEmailSent
-                                              ? 'Resend Mail'
-                                              : 'Send Mail'}
-                                          </span>
-                                        </button>
-                                      )}
-                                    </div>
-
-                                    {!isConfirmingDelete ? (
-                                      <button
-                                        type="button"
-                                        disabled={isBusy}
-                                        onClick={() => setConfirmDeleteRef(item.referenceId)}
-                                        className="inline-flex cursor-pointer items-center gap-1 border border-white/10 px-2 py-1 text-[11px] text-[#9A9A9A] hover:border-[#FCA5A5]/60 hover:text-[#FCA5A5]"
-                                      >
-                                        <Trash2 className="h-3 w-3" />
-                                        <span>Delete</span>
-                                      </button>
-                                    ) : (
-                                      <div className="flex items-center gap-1.5">
-                                        <button
-                                          type="button"
-                                          disabled={isBusy}
-                                          onClick={() =>
-                                            void handleDeleteEnquiry(item.referenceId)
-                                          }
-                                          className="cursor-pointer border border-red-500 bg-red-600/80 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-red-600"
-                                        >
-                                          {isBusy ? 'Deleting...' : 'Confirm Delete'}
-                                        </button>
-                                        <button
-                                          type="button"
-                                          onClick={() => setConfirmDeleteRef(null)}
-                                          className="cursor-pointer border border-white/15 px-2 py-1 text-[11px] text-[#B4B4B4] hover:text-white"
-                                        >
-                                          Cancel
-                                        </button>
-                                      </div>
-                                    )}
-                                  </div>
-                                )}
-
-                                {isApprovingThis && (
-                                  <div className="mt-3 space-y-3 border-t border-[#C45308]/40 bg-[#09090B] p-3">
-                                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                                      <div>
-                                        <label
-                                          htmlFor={`cost-${item.referenceId}`}
-                                          className="block text-[11px] font-semibold text-[#D4D4D4]"
-                                        >
-                                          1. Payment Cost (INR){' '}
-                                          <span className="text-[#EFA573]">*</span>
-                                        </label>
-                                        <input
-                                          id={`cost-${item.referenceId}`}
-                                          type="number"
-                                          min={1}
-                                          step={1}
-                                          value={costInput}
-                                          onChange={(e) => setCostInput(e.target.value)}
-                                          placeholder="e.g. 4500"
-                                          className="mt-1 h-9 w-full border border-white/20 bg-[#070709] px-3 text-xs text-white focus:border-[#E15F09] focus:outline-none"
-                                        />
-                                      </div>
-                                      <div>
-                                        <label
-                                          htmlFor={`delivery-${item.referenceId}`}
-                                          className="block text-[11px] font-semibold text-[#D4D4D4]"
-                                        >
-                                          2. Delivery Date{' '}
-                                          <span className="text-[#EFA573]">*</span>
-                                        </label>
-                                        <input
-                                          id={`delivery-${item.referenceId}`}
-                                          type="date"
-                                          value={dateInput}
-                                          onChange={(e) => setDateInput(e.target.value)}
-                                          className="mt-1 h-9 w-full border border-white/20 bg-[#070709] px-3 text-xs text-white [color-scheme:dark] focus:border-[#E15F09] focus:outline-none"
-                                        />
-                                      </div>
-                                    </div>
-                                    <div className="flex flex-wrap items-center gap-2">
-                                      <button
-                                        type="button"
-                                        disabled={isBusy}
-                                        onClick={() => void handleConfirmApprove(item.referenceId)}
-                                        className="inline-flex cursor-pointer items-center gap-1.5 border border-[#E15F09] bg-[#C45308] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#E15F09] disabled:opacity-60"
-                                      >
-                                        {isBusy ? (
-                                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                                        ) : (
-                                          <Check className="h-3.5 w-3.5" />
-                                        )}
-                                        <span>Confirm Approval</span>
-                                      </button>
-                                      <button
-                                        type="button"
-                                        disabled={isBusy}
-                                        onClick={() => setApprovingRef(null)}
-                                        className="cursor-pointer border border-white/15 px-3 py-1.5 text-xs font-medium text-[#B4B4B4] hover:text-white"
-                                      >
-                                        Cancel
-                                      </button>
-                                    </div>
-                                  </div>
-                                )}
-                              </div>
-                            );
-                          })}
-                        </div>
-                      )}
-                    </div>
-                  )}
-
-                  {/* TAB 4: USER LOGINS */}
-                  {activeTab === 'logins' && (
-                    <div className="space-y-4">
-                      <div className="flex flex-wrap items-center justify-between gap-3">
-                        <div className="relative min-w-full flex-1 sm:min-w-[220px] sm:max-w-xs">
-                          <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#9A9A9A]" />
-                          <input
-                            type="text"
-                            value={loginSearch}
-                            onChange={(e) => setLoginSearch(e.target.value)}
-                            placeholder="Search Login ID, name, phone, email..."
-                            className="h-9 w-full border border-white/15 bg-[#070709] pl-8 pr-3 text-xs text-white placeholder:text-white/35 focus:border-[#E15F09] focus:outline-none"
-                          />
-                        </div>
-                        <button
-                          type="button"
-                          onClick={exportLoginsCsv}
-                          className="inline-flex h-9 cursor-pointer items-center gap-1.5 border border-white/15 bg-[#080808] px-3 text-xs font-medium text-[#D4D4D4] hover:border-white/40 hover:text-white"
-                        >
-                          <Download className="h-3.5 w-3.5 text-[#EFA573]" />
-                          <span>Export CSV</span>
-                        </button>
-                      </div>
-
-                      {filteredLogins.length === 0 ? (
-                        <div className="border border-white/10 bg-[#121215] p-8 text-center text-xs text-[#9A9A9A]">
-                          No login records found.
-                        </div>
-                      ) : (
-                        <div className="overflow-x-auto border border-white/10 bg-[#121215]">
-                          <table className="w-full text-left text-xs">
-                            <thead className="border-b border-white/10 bg-[#0A0A0C] font-mono-tech text-[10px] uppercase tracking-wider text-[#9A9A9A]">
-                              <tr>
-                                <th className="px-4 py-3">Login ID</th>
-                                <th className="px-4 py-3">Name</th>
-                                <th className="px-4 py-3">Phone</th>
-                                <th className="px-4 py-3">Email</th>
-                                <th className="px-4 py-3">Logged In</th>
-                                <th className="px-4 py-3 text-right">Action</th>
-                              </tr>
-                            </thead>
-                            <tbody className="divide-y divide-white/5">
-                              {filteredLogins.map((item) => {
-                                const confirming = confirmDeleteLoginId === item.loginId;
-                                const busy = busyId === item.loginId;
-                                return (
-                                  <tr key={item.loginId} className="hover:bg-white/[0.02]">
-                                    <td className="px-4 py-3 font-mono-tech text-[11px] text-[#EFA573]">
-                                      {item.loginId}
-                                    </td>
-                                    <td className="px-4 py-3 font-medium text-white">
-                                      {item.name}
-                                    </td>
-                                    <td className="px-4 py-3 text-[#D4D4D4]">{item.phone}</td>
-                                    <td className="px-4 py-3 text-[#D4D4D4]">{item.email}</td>
-                                    <td className="px-4 py-3 font-mono-tech text-[11px] text-[#9A9A9A]">
-                                      {formatDateTime(item.loggedInAt)}
-                                    </td>
-                                    <td className="px-4 py-3 text-right">
-                                      {!confirming ? (
-                                        <button
-                                          type="button"
-                                          disabled={busy}
-                                          onClick={() => setConfirmDeleteLoginId(item.loginId)}
-                                          className="inline-flex cursor-pointer items-center gap-1 border border-white/15 px-2.5 py-1 text-[11px] text-[#9A9A9A] hover:border-[#FCA5A5]/60 hover:text-[#FCA5A5]"
-                                        >
-                                          <Trash2 className="h-3 w-3" />
-                                          <span>Delete</span>
-                                        </button>
-                                      ) : (
-                                        <div className="inline-flex items-center gap-1.5">
-                                          <button
-                                            type="button"
-                                            disabled={busy}
-                                            onClick={() => void handleDeleteLogin(item.loginId)}
-                                            className="cursor-pointer border border-red-500 bg-red-600/80 px-2.5 py-1 text-[11px] font-semibold text-white"
-                                          >
-                                            Confirm
-                                          </button>
-                                          <button
-                                            type="button"
-                                            onClick={() => setConfirmDeleteLoginId(null)}
-                                            className="cursor-pointer border border-white/15 px-2 py-1 text-[11px] text-[#B4B4B4]"
-                                          >
-                                            Cancel
-                                          </button>
-                                        </div>
-                                      )}
-                                    </td>
-                                  </tr>
-                                );
-                              })}
-                            </tbody>
-                          </table>
-                        </div>
-                      )}
-                    </div>
-                  )}
-
-                  {/* TAB 5: CALL SLOTS */}
-                  {activeTab === 'slots' && (
-                    <div className="space-y-4">
-                      <div className="flex flex-wrap items-center justify-between gap-3 border border-white/10 bg-[#121215] p-4">
-                        <div>
-                          <h3 className="font-display text-sm font-bold text-white">
-                            1:1 Consultation Slot Schedule
-                          </h3>
-                          <p className="mt-0.5 text-xs text-[#9A9A9A]">
-                            Inspect booked slots by date or release a slot so clients can re-book.
-                          </p>
-                        </div>
-                        <div className="flex items-center gap-2">
-                          <label
-                            htmlFor="admin-slot-date"
-                            className="text-xs font-semibold text-[#D4D4D4]"
-                          >
-                            Date:
-                          </label>
-                          <input
-                            id="admin-slot-date"
-                            type="date"
-                            value={slotDate}
-                            onChange={(e) => setSlotDate(e.target.value)}
-                            className="h-9 border border-white/20 bg-[#070709] px-3 text-xs text-white [color-scheme:dark] focus:border-[#E15F09] focus:outline-none"
-                          />
-                        </div>
-                      </div>
-
-                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                        {CALL_SLOT_LIST.map((slot) => {
-                          const booking = slotsForSelectedDate.get(slot);
-                          return (
-                            <div
-                              key={slot}
-                              className={`border p-4 ${
-                                booking
-                                  ? 'border-[#C45308]/60 bg-[#C45308]/10'
-                                  : 'border-white/10 bg-[#121215]'
-                              }`}
-                            >
-                              <div className="flex items-center justify-between gap-2">
-                                <span className="font-mono-tech text-xs font-semibold text-white">
-                                  {slot}
-                                </span>
-                                <span
-                                  className={`border px-2 py-0.5 font-mono-tech text-[10px] uppercase ${
-                                    booking
-                                      ? 'border-[#E15F09] bg-[#C45308] text-white'
-                                      : 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300'
-                                  }`}
-                                >
-                                  {booking ? 'Booked' : 'Open'}
-                                </span>
-                              </div>
-                              {booking ? (
-                                <div className="mt-3 space-y-1 border-t border-white/10 pt-2.5 text-xs">
-                                  <div className="font-mono-tech text-[11px] text-[#EFA573]">
-                                    {booking.referenceId}
-                                  </div>
-                                  <div className="font-semibold text-white">{booking.name}</div>
-                                  <div className="text-[#D4D4D4]">{booking.phone}</div>
-                                  <div className="pt-2">
-                                    <button
-                                      type="button"
-                                      disabled={busyId === booking.referenceId}
-                                      onClick={() => void handleReleaseSlot(booking.referenceId)}
-                                      className="cursor-pointer border border-white/20 bg-[#080808] px-2.5 py-1 text-[11px] font-medium text-[#FCA5A5] hover:border-[#FCA5A5] disabled:opacity-50"
-                                    >
-                                      {busyId === booking.referenceId
-                                        ? 'Releasing...'
-                                        : 'Release Slot'}
-                                    </button>
-                                  </div>
-                                </div>
-                              ) : (
-                                <p className="mt-2 text-[11px] text-[#7A7A7A]">
-                                  Available for custom project booking.
-                                </p>
-                              )}
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  )}
-
-                  {/* TAB 6: EMAIL LOGS */}
-                  {activeTab === 'emails' && (
-                    <div className="space-y-4">
-                      {emails.length === 0 ? (
-                        <div className="border border-white/10 bg-[#121215] p-8 text-center text-xs text-[#9A9A9A]">
-                          No confirmation email dispatches recorded yet. Emails are logged here whenever an approved quotation payment is confirmed or manually resent.
-                        </div>
-                      ) : (
-                        <div className="overflow-x-auto border border-white/10 bg-[#121215]">
-                          <table className="w-full text-left text-xs">
-                            <thead className="border-b border-white/10 bg-[#0A0A0C] font-mono-tech text-[10px] uppercase tracking-wider text-[#9A9A9A]">
-                              <tr>
-                                <th className="px-4 py-3">Ref ID</th>
-                                <th className="px-4 py-3">Recipient</th>
-                                <th className="px-4 py-3">Amount</th>
-                                <th className="px-4 py-3">Delivery</th>
-                                <th className="px-4 py-3">Provider</th>
-                                <th className="px-4 py-3">Status</th>
-                                <th className="px-4 py-3">Logged At</th>
-                                <th className="px-4 py-3 text-right">Action</th>
-                              </tr>
-                            </thead>
-                            <tbody className="divide-y divide-white/5">
-                              {emails.map((item, idx) => (
-                                <tr
-                                  key={`${item.referenceId}-${item.loggedAt}-${idx}`}
-                                  className="hover:bg-white/[0.02]"
-                                >
-                                  <td className="px-4 py-3 font-mono-tech text-[11px] text-[#EFA573]">
-                                    {item.referenceId}
-                                  </td>
-                                  <td className="px-4 py-3 text-white">{item.to}</td>
-                                  <td className="px-4 py-3 font-semibold text-white">
-                                    ₹{item.costInr.toLocaleString('en-IN')}
-                                  </td>
-                                  <td className="px-4 py-3 text-[#D4D4D4]">
-                                    {item.deliveryDate || '—'}
-                                  </td>
-                                  <td className="px-4 py-3 font-mono-tech text-[11px] uppercase text-[#B4B4B4]">
-                                    {item.provider}
-                                  </td>
-                                  <td className="px-4 py-3">
-                                    <span
-                                      className={`border px-2 py-0.5 font-mono-tech text-[10px] uppercase ${
-                                        item.sent
-                                          ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300'
-                                          : 'border-white/20 bg-white/5 text-[#D4D4D4]'
-                                      }`}
-                                    >
-                                      {item.sent ? 'Delivered' : 'Logged'}
-                                    </span>
-                                  </td>
-                                  <td className="px-4 py-3 font-mono-tech text-[11px] text-[#9A9A9A]">
-                                    {formatDateTime(item.loggedAt)}
-                                  </td>
-                                  <td className="px-4 py-3 text-right">
-                                    <button
-                                      type="button"
-                                      disabled={busyId === `email-${item.referenceId}`}
-                                      onClick={() => void handleResendEmail(item.referenceId)}
-                                      className="inline-flex cursor-pointer items-center gap-1 border border-white/15 px-2.5 py-1 text-[11px] text-[#D4D4D4] hover:border-[#E15F09] hover:text-white disabled:opacity-50"
-                                    >
-                                      <Send className="h-3 w-3 text-[#EFA573]" />
-                                      <span>Resend</span>
-                                    </button>
-                                  </td>
-                                </tr>
-                              ))}
-                            </tbody>
-                          </table>
-                        </div>
-                      )}
-                    </div>
-                  )}
-
-                  {/* TAB 7: SETTINGS */}
-                  {activeTab === 'settings' && (
-                    <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
-                      <form
-                        onSubmit={handleChangePasscode}
-                        className="space-y-4 border border-white/10 bg-[#121215] p-5"
-                      >
-                        <div>
-                          <h3 className="font-display text-sm font-bold text-white">
-                            Update Admin Passcode
-                          </h3>
-                          <p className="mt-1 text-xs text-[#9A9A9A]">
-                            Rotate the passcode used to unlock the Draftline Database Console and remote Supabase admin RPCs.
-                          </p>
-                        </div>
-
-                        {overview?.storage.passcodeSource === 'env' ? (
-                          <div className="border border-white/15 bg-[#080808] p-3 text-xs text-[#D4D4D4]">
-                            Admin passcode is currently locked to your <code className="font-mono-tech text-[#EFA573]">ADMIN_PASSCODE</code> environment variable. Update it in Settings → Secrets.
-                          </div>
-                        ) : (
-                          <>
-                            <div>
-                              <label
-                                htmlFor="old-passcode"
-                                className="block text-xs font-semibold text-[#D4D4D4]"
-                              >
-                                Current Passcode
-                              </label>
-                              <input
-                                id="old-passcode"
-                                type="password"
-                                required
-                                value={oldPassInput}
-                                onChange={(e) => setOldPassInput(e.target.value)}
-                                className="mt-1 h-9 w-full border border-white/15 bg-[#070709] px-3 text-xs text-white focus:border-[#E15F09] focus:outline-none"
-                              />
-                            </div>
-                            <div>
-                              <label
-                                htmlFor="new-passcode"
-                                className="block text-xs font-semibold text-[#D4D4D4]"
-                              >
-                                New Passcode (minimum 8 characters)
-                              </label>
-                              <input
-                                id="new-passcode"
-                                type="password"
-                                required
-                                value={newPassInput}
-                                onChange={(e) => setNewPassInput(e.target.value)}
-                                className="mt-1 h-9 w-full border border-white/15 bg-[#070709] px-3 text-xs text-white focus:border-[#E15F09] focus:outline-none"
-                              />
-                            </div>
-                            <div>
-                              <label
-                                htmlFor="confirm-passcode"
-                                className="block text-xs font-semibold text-[#D4D4D4]"
-                              >
-                                Confirm New Passcode
-                              </label>
-                              <input
-                                id="confirm-passcode"
-                                type="password"
-                                required
-                                value={confirmPassInput}
-                                onChange={(e) => setConfirmPassInput(e.target.value)}
-                                className="mt-1 h-9 w-full border border-white/15 bg-[#070709] px-3 text-xs text-white focus:border-[#E15F09] focus:outline-none"
-                              />
-                            </div>
-                            <button
-                              type="submit"
-                              disabled={changingPasscode}
-                              className="inline-flex cursor-pointer items-center gap-1.5 border border-[#E15F09] bg-[#C45308] px-4 py-2 text-xs font-semibold text-white hover:bg-[#E15F09] disabled:opacity-50"
-                            >
-                              {changingPasscode ? (
-                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                              ) : (
-                                <KeyRound className="h-3.5 w-3.5" />
-                              )}
-                              <span>Update Passcode</span>
-                            </button>
-                          </>
-                        )}
-                      </form>
-
-                      <div className="space-y-3 border border-white/10 bg-[#121215] p-5 text-xs">
-                        <h3 className="font-display text-sm font-bold text-white">
-                          Supabase Synchronization Status
-                        </h3>
-                        <p className="leading-relaxed text-[#B4B4B4]">
-                          All enquiries, quotation approvals, user logins, and call slots support synchronized storage between Supabase and local server records.
-                        </p>
-                        <div className="border border-white/10 bg-[#080808] p-3 font-mono-tech text-[11px] text-[#D4D4D4]">
-                          <div>
-                            Remote Sync:{' '}
-                            <span
-                              className={
-                                overview?.storage.supabaseSynced
-                                  ? 'text-emerald-400'
-                                  : 'text-[#EFA573]'
-                              }
-                            >
-                              {overview?.storage.supabaseSynced ? 'ACTIVE' : 'PENDING SQL SCHEMA'}
-                            </span>
-                          </div>
-                          {overview?.storage.supabaseWarning && (
-                            <div className="mt-1 text-[#FCA5A5]">
-                              Note: {overview.storage.supabaseWarning}
-                            </div>
-                          )}
-                        </div>
-                      </div>
-                    </div>
-                  )}
-                </div>
-
-                {/* Edit / Inspect Overlay Drawer */}
-                {editingItem && (
-                  <div className="absolute inset-0 z-20 flex justify-end bg-black/70 backdrop-blur-[1px]">
-                    <form
-                      onSubmit={handleSaveEdit}
-                      className="flex h-full w-full max-w-xl flex-col border-l border-white/15 bg-[#101013] shadow-2xl"
-                    >
-                      <div className="flex items-center justify-between border-b border-white/10 px-5 py-4">
-                        <div className="flex items-center gap-2">
-                          <Eye className="h-4 w-4 text-[#EFA573]" />
-                          <div>
-                            <h3 className="font-display text-sm font-bold text-white">
-                              Edit Record · {editingItem.referenceId}
-                            </h3>
-                            <p className="font-mono-tech text-[10px] text-[#9A9A9A]">
-                              Submitted {formatDateTime(editingItem.submittedAt)}
-                            </p>
-                          </div>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => setEditingItem(null)}
-                          className="flex h-7 w-7 cursor-pointer items-center justify-center border border-white/15 bg-[#080808] text-[#B4B4B4] hover:text-white"
-                        >
-                          <X className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
-
-                      <div className="flex-1 space-y-3 overflow-y-auto p-5 text-xs">
-                        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                          <div>
-                            <label className="block font-semibold text-[#D4D4D4]">Name</label>
-                            <input
-                              type="text"
-                              required
-                              value={editForm.name}
-                              onChange={(e) =>
-                                setEditForm((p) => ({ ...p, name: e.target.value }))
-                              }
-                              className="mt-1 h-9 w-full border border-white/15 bg-[#070709] px-3 text-white focus:border-[#E15F09] focus:outline-none"
-                            />
-                          </div>
-                          <div>
-                            <label className="block font-semibold text-[#D4D4D4]">Email</label>
-                            <input
-                              type="email"
-                              required
-                              value={editForm.email}
-                              onChange={(e) =>
-                                setEditForm((p) => ({ ...p, email: e.target.value }))
-                              }
-                              className="mt-1 h-9 w-full border border-white/15 bg-[#070709] px-3 text-white focus:border-[#E15F09] focus:outline-none"
-                            />
-                          </div>
-                          <div>
-                            <label className="block font-semibold text-[#D4D4D4]">Phone</label>
-                            <input
-                              type="tel"
-                              required
-                              value={editForm.phone}
-                              onChange={(e) =>
-                                setEditForm((p) => ({ ...p, phone: e.target.value }))
-                              }
-                              className="mt-1 h-9 w-full border border-white/15 bg-[#070709] px-3 text-white focus:border-[#E15F09] focus:outline-none"
-                            />
-                          </div>
-                          <div>
-                            <label className="block font-semibold text-[#D4D4D4]">City</label>
-                            <input
-                              type="text"
-                              required
-                              value={editForm.city}
-                              onChange={(e) =>
-                                setEditForm((p) => ({ ...p, city: e.target.value }))
-                              }
-                              className="mt-1 h-9 w-full border border-white/15 bg-[#070709] px-3 text-white focus:border-[#E15F09] focus:outline-none"
-                            />
-                          </div>
-                          <div>
-                            <label className="block font-semibold text-[#D4D4D4]">WhatsApp</label>
-                            <input
-                              type="tel"
-                              value={editForm.whatsapp}
-                              onChange={(e) =>
-                                setEditForm((p) => ({
-                                  ...p,
-                                  whatsapp: e.target.value.replace(/\D/g, '').slice(0, 10),
-                                }))
-                              }
-                              className="mt-1 h-9 w-full border border-white/15 bg-[#070709] px-3 text-white focus:border-[#E15F09] focus:outline-none"
-                            />
-                          </div>
-                          <div>
-                            <label className="block font-semibold text-[#D4D4D4]">Pincode</label>
-                            <input
-                              type="text"
-                              maxLength={6}
-                              value={editForm.pincode}
-                              onChange={(e) =>
-                                setEditForm((p) => ({
-                                  ...p,
-                                  pincode: e.target.value.replace(/\D/g, '').slice(0, 6),
-                                }))
-                              }
-                              className="mt-1 h-9 w-full border border-white/15 bg-[#070709] px-3 text-white focus:border-[#E15F09] focus:outline-none"
-                            />
-                          </div>
-                          <div>
-                            <label className="block font-semibold text-[#D4D4D4]">Profile</label>
-                            <input
-                              type="text"
-                              value={editForm.qualification}
-                              onChange={(e) =>
-                                setEditForm((p) => ({ ...p, qualification: e.target.value }))
-                              }
-                              className="mt-1 h-9 w-full border border-white/15 bg-[#070709] px-3 text-white focus:border-[#E15F09] focus:outline-none"
-                            />
-                          </div>
-                          <div>
-                            <label className="block font-semibold text-[#D4D4D4]">
-                              Field of Study / Work
-                            </label>
-                            <input
-                              type="text"
-                              value={editForm.qualificationStream}
-                              onChange={(e) =>
-                                setEditForm((p) => ({
-                                  ...p,
-                                  qualificationStream: e.target.value,
-                                }))
-                              }
-                              className="mt-1 h-9 w-full border border-white/15 bg-[#070709] px-3 text-white focus:border-[#E15F09] focus:outline-none"
-                            />
-                          </div>
-                          <div className="sm:col-span-2">
-                            <label className="block font-semibold text-[#D4D4D4]">
-                              Name of Organization
-                            </label>
-                            <input
-                              type="text"
-                              value={editForm.organizationName}
-                              onChange={(e) =>
-                                setEditForm((p) => ({ ...p, organizationName: e.target.value }))
-                              }
-                              className="mt-1 h-9 w-full border border-white/15 bg-[#070709] px-3 text-white focus:border-[#E15F09] focus:outline-none"
-                            />
-                          </div>
-                        </div>
-
-                        <div>
-                          <label className="block font-semibold text-[#D4D4D4]">Service</label>
-                          <select
-                            value={editForm.service}
-                            onChange={(e) =>
-                              setEditForm((p) => ({ ...p, service: e.target.value }))
-                            }
-                            className="mt-1 h-9 w-full border border-white/15 bg-[#070709] px-3 text-white focus:border-[#E15F09] focus:outline-none"
-                          >
-                            {SERVICE_OPTIONS.map((svc) => (
-                              <option key={svc} value={svc}>
-                                {svc}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-
-                        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                          <div>
-                            <label className="block font-semibold text-[#D4D4D4]">
-                              Quotation Status
-                            </label>
-                            <select
-                              value={editForm.quotationStatus}
-                              onChange={(e) =>
-                                setEditForm((p) => ({
-                                  ...p,
-                                  quotationStatus: e.target.value as QuotationStatus,
-                                }))
-                              }
-                              className="mt-1 h-9 w-full border border-white/15 bg-[#070709] px-2.5 text-white focus:border-[#E15F09] focus:outline-none"
-                            >
-                              <option value="none">None / Standard</option>
-                              <option value="pending">Pending</option>
-                              <option value="approved">Approved</option>
-                              <option value="paid">Paid</option>
-                              <option value="rejected">Rejected</option>
-                            </select>
-                          </div>
-                          <div>
-                            <label className="block font-semibold text-[#D4D4D4]">
-                              Quoted Cost (INR)
-                            </label>
-                            <input
-                              type="number"
-                              min={1}
-                              value={editForm.quotedCostInr}
-                              onChange={(e) =>
-                                setEditForm((p) => ({ ...p, quotedCostInr: e.target.value }))
-                              }
-                              placeholder="Optional"
-                              className="mt-1 h-9 w-full border border-white/15 bg-[#070709] px-3 text-white focus:border-[#E15F09] focus:outline-none"
-                            />
-                          </div>
-                          <div>
-                            <label className="block font-semibold text-[#D4D4D4]">
-                              Delivery Date
-                            </label>
-                            <input
-                              type="date"
-                              value={editForm.deliveryDate}
-                              onChange={(e) =>
-                                setEditForm((p) => ({ ...p, deliveryDate: e.target.value }))
-                              }
-                              className="mt-1 h-9 w-full border border-white/15 bg-[#070709] px-2.5 text-white [color-scheme:dark] focus:border-[#E15F09] focus:outline-none"
-                            />
-                          </div>
-                        </div>
-
-                        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                          <div>
-                            <label className="block font-semibold text-[#D4D4D4]">
-                              Fee Paid (INR)
-                            </label>
-                            <input
-                              type="number"
-                              min={0}
-                              value={editForm.feeInr}
-                              onChange={(e) =>
-                                setEditForm((p) => ({ ...p, feeInr: e.target.value }))
-                              }
-                              placeholder="Optional"
-                              className="mt-1 h-9 w-full border border-white/15 bg-[#070709] px-3 text-white focus:border-[#E15F09] focus:outline-none"
-                            />
-                          </div>
-                          <div>
-                            <label className="block font-semibold text-[#D4D4D4]">
-                              Payment Method
-                            </label>
-                            <select
-                              value={editForm.paymentMethod}
-                              onChange={(e) =>
-                                setEditForm((p) => ({ ...p, paymentMethod: e.target.value }))
-                              }
-                              className="mt-1 h-9 w-full border border-white/15 bg-[#070709] px-2.5 text-white focus:border-[#E15F09] focus:outline-none"
-                            >
-                              <option value="">None</option>
-                              <option value="Razorpay">Razorpay</option>
-                              <option value="UPI">UPI</option>
-                              <option value="Card">Card</option>
-                              <option value="NetBanking">NetBanking</option>
-                            </select>
-                          </div>
-                        </div>
-
-                        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                          <div>
-                            <label className="block font-semibold text-[#D4D4D4]">Call Date</label>
-                            <input
-                              type="date"
-                              value={editForm.callDate}
-                              onChange={(e) =>
-                                setEditForm((p) => ({ ...p, callDate: e.target.value }))
-                              }
-                              className="mt-1 h-9 w-full border border-white/15 bg-[#070709] px-2.5 text-white [color-scheme:dark] focus:border-[#E15F09] focus:outline-none"
-                            />
-                          </div>
-                          <div>
-                            <label className="block font-semibold text-[#D4D4D4]">Call Slot</label>
-                            <select
-                              value={editForm.callSlot}
-                              onChange={(e) =>
-                                setEditForm((p) => ({ ...p, callSlot: e.target.value }))
-                              }
-                              className="mt-1 h-9 w-full border border-white/15 bg-[#070709] px-2.5 text-white focus:border-[#E15F09] focus:outline-none"
-                            >
-                              <option value="">None</option>
-                              {CALL_SLOT_LIST.map((slot) => (
-                                <option key={slot} value={slot}>
-                                  {slot}
-                                </option>
-                              ))}
-                            </select>
-                          </div>
-                        </div>
-
-                        <div>
-                          <label className="block font-semibold text-[#D4D4D4]">Address</label>
-                          <input
-                            type="text"
-                            value={editForm.address}
-                            onChange={(e) =>
-                              setEditForm((p) => ({ ...p, address: e.target.value }))
-                            }
-                            className="mt-1 h-9 w-full border border-white/15 bg-[#070709] px-3 text-white focus:border-[#E15F09] focus:outline-none"
-                          />
-                        </div>
-
-                        <div>
-                          <label className="block font-semibold text-[#D4D4D4]">Message</label>
-                          <textarea
-                            rows={3}
-                            required
-                            value={editForm.message}
-                            onChange={(e) =>
-                              setEditForm((p) => ({ ...p, message: e.target.value }))
-                            }
-                            className="mt-1 w-full border border-white/15 bg-[#070709] p-2.5 text-white focus:border-[#E15F09] focus:outline-none"
-                          />
-                        </div>
-
-                        {Object.keys(editingItem.details || {}).length > 0 && (
-                          <div className="border border-white/10 bg-[#070709] p-3">
-                            <div className="font-mono-tech text-[10px] uppercase tracking-wider text-[#EFA573]">
-                              Extended Brief Metadata
-                            </div>
-                            <dl className="mt-2 space-y-1">
-                              {Object.entries(editingItem.details).map(([k, v]) => (
-                                <div key={k} className="flex justify-between gap-3 text-[11px]">
-                                  <dt className="font-mono-tech text-[#9A9A9A]">{k}</dt>
-                                  <dd className="text-right text-white">
-                                    {Array.isArray(v)
-                                      ? v.join(', ')
-                                      : typeof v === 'object' && v !== null
-                                        ? JSON.stringify(v)
-                                        : String(v)}
-                                  </dd>
-                                </div>
-                              ))}
-                            </dl>
-                          </div>
-                        )}
-                      </div>
-
-                      <div className="flex items-center justify-end gap-2 border-t border-white/10 bg-[#0C0C0E] px-5 py-3.5">
-                        <button
-                          type="button"
-                          disabled={savingEdit}
-                          onClick={() => setEditingItem(null)}
-                          className="cursor-pointer border border-white/15 px-3.5 py-2 text-xs font-medium text-[#B4B4B4] hover:text-white"
-                        >
-                          Cancel
-                        </button>
-                        <button
-                          type="submit"
-                          disabled={savingEdit}
-                          className="inline-flex cursor-pointer items-center gap-1.5 border border-[#E15F09] bg-[#C45308] px-4 py-2 text-xs font-semibold text-white hover:bg-[#E15F09] disabled:opacity-60"
-                        >
-                          {savingEdit ? (
-                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                          ) : (
-                            <Check className="h-3.5 w-3.5" />
-                          )}
-                          <span>Save Changes</span>
-                        </button>
-                      </div>
-                    </form>
+                {authError && (
+                  <div className="flex items-center gap-2 border border-[#FB7185]/50 bg-[#2C0E16] px-3 py-2 text-[#FDA4AF]">
+                    <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                    <span>{authError}</span>
                   </div>
                 )}
-              </>
+
+                {useTeamEmailLogin && (
+                  <div>
+                    <label className="mb-1 block text-[11px] text-[#94A3B8]">
+                      Team Member Work Email
+                    </label>
+                    <input
+                      type="email"
+                      required
+                      value={loginEmail}
+                      onChange={(e) => setLoginEmail(e.target.value)}
+                      placeholder="member@draftline.in"
+                      className="h-10 w-full border border-[#1B3A45] bg-[#071A21] px-3 text-white focus:border-[#E15F09] focus:outline-none"
+                    />
+                  </div>
+                )}
+
+                <div>
+                  <label className="mb-1 block text-[11px] text-[#94A3B8]">
+                    {useTeamEmailLogin ? 'Member Passcode' : 'Super Admin Passcode'}
+                  </label>
+                  <input
+                    type="password"
+                    required
+                    autoFocus
+                    value={passcodeInput}
+                    onChange={(e) => setPasscodeInput(e.target.value)}
+                    placeholder="Enter console passcode"
+                    className="h-10 w-full border border-[#1B3A45] bg-[#071A21] px-3 text-white focus:border-[#E15F09] focus:outline-none"
+                  />
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={authSubmitting}
+                  className="flex h-10 w-full cursor-pointer items-center justify-center gap-2 border border-[#E15F09] bg-[#C45308] font-semibold text-white hover:bg-[#E15F09] disabled:opacity-60"
+                >
+                  {authSubmitting && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                  <span>Sign In to Draftline Admin</span>
+                </button>
+              </form>
             )}
-          </motion.div>
-        </motion.div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  /* --------------------------------------------------------------------------
+   * FULL-SCREEN ENTERPRISE ADMIN WORKSPACE
+   * ------------------------------------------------------------------------ */
+  const pendingEnquiryCount = enquiries.filter(
+    (e) => e.enquiryStage === 'New' || e.enquiryStage === 'Quotation Pending',
+  ).length;
+  const pendingQuotationCount = enquiries.filter(
+    (e) => e.quotationStatus === 'pending' || e.quotationStatus === 'approved',
+  ).length;
+  const activeBreadcrumbs = SECTION_LABELS[activeSection];
+
+  const customerSubNav: Array<{
+    id: AdminNavSection;
+    label: string;
+    icon: typeof Users;
+    count?: number;
+  }> = [
+    { id: 'customer-overview', label: 'Customer Overview', icon: UserCheck },
+    { id: 'customers', label: 'All Customers', icon: Users, count: customers.length },
+    { id: 'enquiries', label: 'Enquiries', icon: Inbox, count: pendingEnquiryCount || undefined },
+    { id: 'quotations', label: 'Quotations', icon: FileText, count: pendingQuotationCount || undefined },
+    { id: 'payments', label: 'Payments', icon: CreditCard },
+    { id: 'projects', label: 'Projects', icon: FolderKanban, count: projects.length || undefined },
+    { id: 'notifications', label: 'Notifications', icon: Bell, count: unreadCount || undefined },
+  ];
+
+  const renderSidebarContent = () => (
+    <div className="flex h-full flex-col justify-between bg-[#10171B]">
+      <div>
+        {/* Brand Block */}
+        <div className="flex h-14 items-center justify-between border-b border-[#16313B] px-4">
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center border border-[#E15F09]/80 bg-[#C45308]/20">
+              <svg
+                viewBox="0 0 24 24"
+                className="h-4 w-4 text-[#EFA573]"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.8"
+              >
+                <path d="M4 4h11l5 5v11H4V4z" />
+                <path d="M14 4v6h6" />
+                <path d="M8 14h8M8 17h5" />
+              </svg>
+            </div>
+            <div>
+              <div className="font-display text-sm font-bold tracking-wider text-[#F8FAFC]">
+                DRAFTLINE
+              </div>
+              <div className="text-[10px] tracking-wide text-[#94A3B8]">
+                Engineering Operations
+              </div>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setMobileNavOpen(false)}
+            className="cursor-pointer p-1 text-[#94A3B8] hover:text-white lg:hidden"
+            aria-label="Close navigation menu"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        {/* Navigation Links */}
+        <nav aria-label="Admin Sidebar Navigation" className="space-y-1 p-3 text-xs">
+          {/* 1. Dashboard */}
+          <button
+            type="button"
+            onClick={() => navigateTo('dashboard')}
+            className={`flex w-full cursor-pointer items-center justify-between border px-3 py-2.5 text-left font-medium transition-colors ${
+              activeSection === 'dashboard'
+                ? 'border-[#E15F09]/60 bg-[#C45308]/20 text-white'
+                : 'border-transparent text-[#CBD5E1] hover:bg-[#162228] hover:text-white'
+            }`}
+          >
+            <span className="flex items-center gap-2.5">
+              <LayoutDashboard
+                className={`h-4 w-4 ${activeSection === 'dashboard' ? 'text-[#EFA573]' : 'text-[#94A3B8]'}`}
+              />
+              <span>Dashboard</span>
+            </span>
+          </button>
+
+          {/* Dedicated Special Records: Get In Touch & Portal Logins */}
+          <div className="pt-2 pb-1">
+            <div className="px-3 pb-1.5 font-mono-tech text-[10px] uppercase tracking-wider text-[#64748B]">
+              Submissions &amp; Logins
+            </div>
+            <div className="space-y-1">
+              <button
+                type="button"
+                onClick={() => navigateTo('get-in-touch')}
+                className={`flex w-full cursor-pointer items-center justify-between border px-3 py-2.5 text-left font-medium transition-colors ${
+                  activeSection === 'get-in-touch'
+                    ? 'border-[#E15F09]/60 bg-[#C45308]/20 text-white'
+                    : 'border-transparent text-[#CBD5E1] hover:bg-[#162228] hover:text-white'
+                }`}
+              >
+                <span className="flex items-center gap-2.5">
+                  <MessageSquareText
+                    className={`h-4 w-4 ${activeSection === 'get-in-touch' ? 'text-[#EFA573]' : 'text-[#38BDF8]'}`}
+                  />
+                  <span>Get In Touch</span>
+                </span>
+                <span className="font-mono-tech text-[10px] tabular-nums text-[#EFA573]">
+                  {enquiries.length}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => navigateTo('logins')}
+                className={`flex w-full cursor-pointer items-center justify-between border px-3 py-2.5 text-left font-medium transition-colors ${
+                  activeSection === 'logins'
+                    ? 'border-[#E15F09]/60 bg-[#C45308]/20 text-white'
+                    : 'border-transparent text-[#CBD5E1] hover:bg-[#162228] hover:text-white'
+                }`}
+              >
+                <span className="flex items-center gap-2.5">
+                  <LogIn
+                    className={`h-4 w-4 ${activeSection === 'logins' ? 'text-[#EFA573]' : 'text-[#38BDF8]'}`}
+                  />
+                  <span>Logins</span>
+                </span>
+                <span className="font-mono-tech text-[10px] tabular-nums text-[#38BDF8]">
+                  {logins.length}
+                </span>
+              </button>
+            </div>
+          </div>
+
+          {/* 2. Customer Management Expandable Group */}
+          <div className="pt-1">
+            <button
+              type="button"
+              onClick={() => setCustomerGroupOpen((v) => !v)}
+              className={`flex w-full cursor-pointer items-center justify-between border px-3 py-2.5 text-left font-medium transition-colors ${
+                CUSTOMER_MANAGEMENT_SECTIONS.has(activeSection)
+                  ? 'border-[#1B3A45] bg-[#131F25] text-white'
+                  : 'border-transparent text-[#CBD5E1] hover:bg-[#162228] hover:text-white'
+              }`}
+            >
+              <span className="flex items-center gap-2.5">
+                <Users
+                  className={`h-4 w-4 ${
+                    CUSTOMER_MANAGEMENT_SECTIONS.has(activeSection)
+                      ? 'text-[#38BDF8]'
+                      : 'text-[#94A3B8]'
+                  }`}
+                />
+                <span>Customer Management</span>
+              </span>
+              <ChevronDown
+                className={`h-3.5 w-3.5 text-[#94A3B8] transition-transform duration-150 ${
+                  customerGroupOpen ? 'rotate-180' : ''
+                }`}
+              />
+            </button>
+
+            <AnimatePresence initial={false}>
+              {customerGroupOpen && (
+                <motion.div
+                  initial={shouldReduceMotion ? false : { height: 0, opacity: 0 }}
+                  animate={{ height: 'auto', opacity: 1 }}
+                  exit={shouldReduceMotion ? undefined : { height: 0, opacity: 0 }}
+                  transition={{ duration: 0.16, ease: 'easeOut' }}
+                  className="overflow-hidden"
+                >
+                  <div className="mt-1 space-y-0.5 border-l border-[#1B3A45] pl-2.5 ml-4">
+                    {customerSubNav.map((sub) => {
+                      const Icon = sub.icon;
+                      const isActive = activeSection === sub.id;
+                      return (
+                        <button
+                          key={sub.id}
+                          type="button"
+                          onClick={() => navigateTo(sub.id)}
+                          className={`flex w-full cursor-pointer items-center justify-between border px-2.5 py-2 text-left transition-colors ${
+                            isActive
+                              ? 'border-[#E15F09]/60 bg-[#C45308]/20 font-semibold text-white'
+                              : 'border-transparent text-[#94A3B8] hover:bg-[#162228] hover:text-white'
+                          }`}
+                        >
+                          <span className="flex items-center gap-2">
+                            <Icon
+                              className={`h-3.5 w-3.5 ${isActive ? 'text-[#EFA573]' : 'text-[#64748B]'}`}
+                            />
+                            <span>{sub.label}</span>
+                          </span>
+                          {typeof sub.count === 'number' && sub.count > 0 && (
+                            <span
+                              className={`font-mono-tech text-[10px] tabular-nums ${
+                                sub.id === 'notifications'
+                                  ? 'bg-[#C45308] px-1.5 py-0.5 text-white'
+                                  : isActive
+                                    ? 'text-[#EFA573]'
+                                    : 'text-[#64748B]'
+                              }`}
+                            >
+                              {sub.count}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </div>
+
+          {/* 3. Services & Orders */}
+          <button
+            type="button"
+            onClick={() => navigateTo('services-orders')}
+            className={`flex w-full cursor-pointer items-center gap-2.5 border px-3 py-2.5 text-left font-medium transition-colors ${
+              activeSection === 'services-orders'
+                ? 'border-[#E15F09]/60 bg-[#C45308]/20 text-white'
+                : 'border-transparent text-[#CBD5E1] hover:bg-[#162228] hover:text-white'
+            }`}
+          >
+            <Layers
+              className={`h-4 w-4 ${activeSection === 'services-orders' ? 'text-[#EFA573]' : 'text-[#94A3B8]'}`}
+            />
+            <span>Services &amp; Orders</span>
+          </button>
+
+          {/* 4. Reports & Analytics */}
+          <button
+            type="button"
+            onClick={() => navigateTo('reports')}
+            className={`flex w-full cursor-pointer items-center gap-2.5 border px-3 py-2.5 text-left font-medium transition-colors ${
+              activeSection === 'reports'
+                ? 'border-[#E15F09]/60 bg-[#C45308]/20 text-white'
+                : 'border-transparent text-[#CBD5E1] hover:bg-[#162228] hover:text-white'
+            }`}
+          >
+            <BarChart3
+              className={`h-4 w-4 ${activeSection === 'reports' ? 'text-[#EFA573]' : 'text-[#94A3B8]'}`}
+            />
+            <span>Reports &amp; Analytics</span>
+          </button>
+
+          {/* 5. Team & Access */}
+          <button
+            type="button"
+            onClick={() => navigateTo('team')}
+            className={`flex w-full cursor-pointer items-center gap-2.5 border px-3 py-2.5 text-left font-medium transition-colors ${
+              activeSection === 'team'
+                ? 'border-[#E15F09]/60 bg-[#C45308]/20 text-white'
+                : 'border-transparent text-[#CBD5E1] hover:bg-[#162228] hover:text-white'
+            }`}
+          >
+            <Shield
+              className={`h-4 w-4 ${activeSection === 'team' ? 'text-[#EFA573]' : 'text-[#94A3B8]'}`}
+            />
+            <span>Team &amp; Access</span>
+          </button>
+
+          {/* 6. Settings */}
+          <button
+            type="button"
+            onClick={() => navigateTo('settings')}
+            className={`flex w-full cursor-pointer items-center gap-2.5 border px-3 py-2.5 text-left font-medium transition-colors ${
+              activeSection === 'settings'
+                ? 'border-[#E15F09]/60 bg-[#C45308]/20 text-white'
+                : 'border-transparent text-[#CBD5E1] hover:bg-[#162228] hover:text-white'
+            }`}
+          >
+            <Settings
+              className={`h-4 w-4 ${activeSection === 'settings' ? 'text-[#EFA573]' : 'text-[#94A3B8]'}`}
+            />
+            <span>Settings</span>
+          </button>
+        </nav>
+      </div>
+
+      {/* Sidebar Bottom Controls */}
+      <div className="space-y-2 border-t border-[#16313B] p-3 text-xs">
+        <button
+          type="button"
+          onClick={onClose}
+          className="flex w-full cursor-pointer items-center justify-center gap-1.5 border border-[#1B3A45] bg-[#071A21] py-2 text-[#CBD5E1] hover:border-[#38BDF8] hover:text-white"
+        >
+          <span>Return to Website</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => void handleLogout()}
+          className="flex w-full cursor-pointer items-center justify-center gap-1.5 border border-[#3B1B22] bg-[#1D0F13] py-2 text-[#FDA4AF] hover:border-[#FB7185]"
+        >
+          <LogOut className="h-3.5 w-3.5" />
+          <span>Sign Out</span>
+        </button>
+      </div>
+    </div>
+  );
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Draftline Admin Console"
+      className="fixed inset-0 z-50 flex bg-[#061318] text-[#F8FAFC]"
+    >
+      {/* Desktop Left Sidebar */}
+      <aside className="hidden w-[260px] shrink-0 border-r border-[#16313B] bg-[#10171B] lg:block">
+        {renderSidebarContent()}
+      </aside>
+
+      {/* Mobile Slide-Over Sidebar */}
+      <AnimatePresence>
+        {mobileNavOpen && (
+          <div className="fixed inset-0 z-50 flex lg:hidden">
+            <div
+              className="fixed inset-0 bg-black/70"
+              onClick={() => setMobileNavOpen(false)}
+            />
+            <motion.aside
+              initial={shouldReduceMotion ? false : { x: -260 }}
+              animate={{ x: 0 }}
+              exit={shouldReduceMotion ? undefined : { x: -260 }}
+              transition={{ duration: 0.16, ease: 'easeOut' }}
+              className="relative z-10 w-[260px] border-r border-[#16313B] bg-[#10171B]"
+            >
+              {renderSidebarContent()}
+            </motion.aside>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* Right Main Column: Top Bar + Active Section */}
+      <div className="flex min-w-0 flex-1 flex-col">
+        {/* Top Navigation Bar */}
+        <header className="flex h-14 shrink-0 items-center justify-between border-b border-[#16313B] bg-[#10171B] px-4 lg:px-7">
+          {/* Breadcrumbs */}
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => setMobileNavOpen(true)}
+              className="cursor-pointer border border-[#1B3A45] p-1.5 text-[#CBD5E1] hover:text-white lg:hidden"
+              aria-label="Open admin navigation"
+            >
+              <Menu className="h-4 w-4" />
+            </button>
+            <nav aria-label="Breadcrumb" className="flex items-center gap-1.5 text-xs">
+              <button
+                type="button"
+                onClick={() => navigateTo('dashboard')}
+                className="cursor-pointer text-[#94A3B8] hover:text-white"
+              >
+                Draftline Console
+              </button>
+              {activeBreadcrumbs.group && (
+                <>
+                  <ChevronRight className="h-3.5 w-3.5 text-[#475569]" />
+                  <span className="hidden text-[#94A3B8] sm:inline">
+                    {activeBreadcrumbs.group}
+                  </span>
+                </>
+              )}
+              <ChevronRight className="h-3.5 w-3.5 text-[#475569]" />
+              <span className="font-semibold text-[#F8FAFC]">{activeBreadcrumbs.title}</span>
+            </nav>
+          </div>
+
+          {/* Right Action Controls: Refresh, Notification Bell, Admin Profile Dropdown */}
+          <div className="flex items-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => void fetchDashboardData()}
+              disabled={loadingData}
+              title="Refresh live records"
+              className="inline-flex h-8 cursor-pointer items-center gap-1.5 border border-[#1B3A45] bg-[#0B2027] px-2.5 text-xs text-[#CBD5E1] hover:border-[#38BDF8] hover:text-white"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${loadingData ? 'animate-spin text-[#38BDF8]' : ''}`} />
+              <span className="hidden sm:inline">Sync</span>
+            </button>
+
+            {/* Notification Bell + Dropdown */}
+            <div ref={bellRef} className="relative">
+              <button
+                type="button"
+                onClick={() => {
+                  setBellOpen((v) => !v);
+                  setProfileMenuOpen(false);
+                }}
+                aria-label="Notifications"
+                className="relative flex h-8 w-8 cursor-pointer items-center justify-center border border-[#1B3A45] bg-[#0B2027] text-[#CBD5E1] hover:border-[#E15F09] hover:text-white"
+              >
+                <Bell className="h-4 w-4" />
+                {unreadCount > 0 && (
+                  <span className="font-mono-tech absolute -right-1 -top-1 flex h-4 min-w-[16px] items-center justify-center bg-[#C45308] px-1 text-[9px] font-bold text-white">
+                    {unreadCount > 99 ? '99+' : unreadCount}
+                  </span>
+                )}
+              </button>
+
+              {bellOpen && (
+                <div className="absolute right-0 mt-2 w-80 border border-[#1B3A45] bg-[#0B2027] shadow-2xl z-40">
+                  <div className="flex items-center justify-between border-b border-[#16313B] bg-[#10171B] px-3.5 py-2.5 text-xs">
+                    <span className="font-semibold text-white">
+                      Notifications ({unreadCount} unread)
+                    </span>
+                    {unreadCount > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => void handleMarkAllRead()}
+                        className="inline-flex cursor-pointer items-center gap-1 text-[11px] text-[#38BDF8] hover:underline"
+                      >
+                        <CheckCheck className="h-3 w-3" />
+                        Mark all
+                      </button>
+                    )}
+                  </div>
+                  <div className="max-h-72 divide-y divide-[#132C36] overflow-y-auto text-xs">
+                    {notifications.length === 0 ? (
+                      <div className="p-4 text-center text-[#94A3B8]">
+                        No notifications recorded yet.
+                      </div>
+                    ) : (
+                      notifications.slice(0, 6).map((n) => (
+                        <div
+                          key={n.id}
+                          onClick={() => {
+                            if (!n.isRead) void handleMarkNotificationRead(n.id);
+                          }}
+                          className={`cursor-pointer px-3.5 py-2.5 hover:bg-[#102932] ${
+                            n.isRead ? 'opacity-65' : 'bg-[#0E2730]/50'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-medium text-white">{n.title}</span>
+                            {!n.isRead && (
+                              <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#E15F09]" />
+                            )}
+                          </div>
+                          <p className="mt-0.5 line-clamp-2 text-[11px] text-[#94A3B8]">
+                            {n.message}
+                          </p>
+                          <div className="mt-1 font-mono-tech text-[10px] text-[#64748B]">
+                            {formatDateTime(n.createdAt)}
+                          </div>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                  <div className="border-t border-[#16313B] bg-[#10171B] px-3.5 py-2 text-center">
+                    <button
+                      type="button"
+                      onClick={() => navigateTo('notifications')}
+                      className="cursor-pointer text-[11px] font-medium text-[#EFA573] hover:underline"
+                    >
+                      Open Notification Center
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Admin Profile Dropdown */}
+            <div ref={profileRef} className="relative">
+              <button
+                type="button"
+                onClick={() => {
+                  setProfileMenuOpen((v) => !v);
+                  setBellOpen(false);
+                }}
+                className="flex cursor-pointer items-center gap-2.5 border border-[#1B3A45] bg-[#0B2027] px-2.5 py-1 hover:border-[#E15F09]"
+              >
+                <div className="flex h-6 w-6 items-center justify-center border border-[#E15F09]/70 bg-[#C45308]/25 font-mono-tech text-[10px] font-bold text-[#EFA573]">
+                  {getInitials(adminProfile.name)}
+                </div>
+                <div className="hidden text-left sm:block">
+                  <div className="text-[11px] font-semibold leading-tight text-white">
+                    {adminProfile.name}
+                  </div>
+                  <div className="text-[10px] leading-tight text-[#38BDF8]">
+                    {adminProfile.role}
+                  </div>
+                </div>
+                <ChevronDown className="h-3.5 w-3.5 text-[#94A3B8]" />
+              </button>
+
+              {profileMenuOpen && (
+                <div className="absolute right-0 mt-2 w-56 border border-[#1B3A45] bg-[#0B2027] py-1 text-xs shadow-2xl z-40">
+                  <div className="border-b border-[#16313B] px-3.5 py-2.5">
+                    <div className="font-semibold text-white">{adminProfile.name}</div>
+                    <div className="text-[11px] text-[#94A3B8]">{adminProfile.email}</div>
+                    <div className="mt-1 inline-block border border-[#1E4350] bg-[#071A21] px-1.5 py-0.5 font-mono-tech text-[10px] text-[#38BDF8]">
+                      {adminProfile.role}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => navigateTo('team')}
+                    className="flex w-full cursor-pointer items-center gap-2 px-3.5 py-2 text-left text-[#CBD5E1] hover:bg-[#102932] hover:text-white"
+                  >
+                    <Shield className="h-3.5 w-3.5 text-[#94A3B8]" />
+                    <span>Team &amp; Access</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => navigateTo('settings')}
+                    className="flex w-full cursor-pointer items-center gap-2 px-3.5 py-2 text-left text-[#CBD5E1] hover:bg-[#102932] hover:text-white"
+                  >
+                    <Settings className="h-3.5 w-3.5 text-[#94A3B8]" />
+                    <span>Settings &amp; Integrations</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onClose}
+                    className="flex w-full cursor-pointer items-center gap-2 px-3.5 py-2 text-left text-[#CBD5E1] hover:bg-[#102932] hover:text-white"
+                  >
+                    <X className="h-3.5 w-3.5 text-[#94A3B8]" />
+                    <span>Return to Website</span>
+                  </button>
+                  <div className="my-1 border-t border-[#16313B]" />
+                  <button
+                    type="button"
+                    onClick={() => void handleLogout()}
+                    className="flex w-full cursor-pointer items-center gap-2 px-3.5 py-2 text-left text-[#FDA4AF] hover:bg-[#2A1016]"
+                  >
+                    <LogOut className="h-3.5 w-3.5" />
+                    <span>Logout Session</span>
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        </header>
+
+        {/* Main Workspace Scroll Area */}
+        <main className="flex-1 overflow-y-auto bg-[#061318] p-4 sm:p-6 lg:p-7">
+          {notice && (
+            <div
+              className={`mb-4 flex items-center justify-between gap-3 border px-4 py-2.5 text-xs ${
+                notice.isError
+                  ? 'border-[#FB7185]/50 bg-[#2A0F17] text-[#FDA4AF]'
+                  : 'border-[#34D399]/50 bg-[#08221C] text-[#A7F3D0]'
+              }`}
+            >
+              <span className="flex items-center gap-2">
+                {notice.isError ? (
+                  <AlertCircle className="h-4 w-4 shrink-0" />
+                ) : (
+                  <CheckCircle2 className="h-4 w-4 shrink-0" />
+                )}
+                <span>{notice.text}</span>
+              </span>
+              <button
+                type="button"
+                onClick={() => setNotice(null)}
+                className="cursor-pointer opacity-80 hover:opacity-100"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )}
+
+          {activeSection === 'dashboard' && (
+            <DashboardOverviewView
+              enquiries={enquiries}
+              customers={customers}
+              payments={payments}
+              projects={projects}
+              onNavigate={navigateTo}
+              onInspectEnquiry={(item) => setInspectingEnquiry(item)}
+              onManageQuotation={(item) => setManagingQuotation(item)}
+            />
+          )}
+
+          {activeSection === 'get-in-touch' && (
+            <GetInTouchSectionView
+              enquiries={enquiries}
+              adminToken={adminToken}
+              onInspectEnquiry={(item) => setInspectingEnquiry(item)}
+              onManageQuotation={(item) => setManagingQuotation(item)}
+              onStageChange={handleStageChange}
+              onDeleteEnquiry={handleDeleteEnquiry}
+              busyId={busyId}
+            />
+          )}
+
+          {activeSection === 'logins' && (
+            <LoginsSectionView
+              logins={logins}
+              enquiries={enquiries}
+              customers={customers}
+              onSelectCustomer={(c) => setSelectedCustomerKey(c.key)}
+              onInspectEnquiry={(item) => setInspectingEnquiry(item)}
+              onDeleteLogin={(loginId) => void handleDeleteLogin(loginId)}
+              busyId={busyId}
+            />
+          )}
+
+          {activeSection === 'customer-overview' && (
+            <CustomerOverviewView
+              customers={customers}
+              logins={logins}
+              onSelectCustomer={(c) => setSelectedCustomerKey(c.key)}
+              onDeleteLogin={(loginId) => void handleDeleteLogin(loginId)}
+              busyId={busyId}
+            />
+          )}
+
+          {activeSection === 'customers' && (
+            <AllCustomersView
+              customers={customers}
+              onSelectCustomer={(c) => setSelectedCustomerKey(c.key)}
+            />
+          )}
+
+          {activeSection === 'enquiries' && (
+            <EnquiriesView
+              enquiries={enquiries}
+              adminToken={adminToken}
+              onInspectEnquiry={(item) => setInspectingEnquiry(item)}
+              onCreateEnquiry={handleCreateEnquiry}
+              onStageChange={handleStageChange}
+              onDeleteEnquiry={handleDeleteEnquiry}
+              busyId={busyId}
+            />
+          )}
+
+          {activeSection === 'quotations' && (
+            <QuotationsView
+              enquiries={enquiries}
+              onManageQuotation={(item) => setManagingQuotation(item)}
+              onCreateQuotation={handleCreateQuotation}
+              onApproveQuotation={handleApproveQuotation}
+              onRejectQuotation={handleRejectQuotation}
+              busyId={busyId}
+            />
+          )}
+
+          {activeSection === 'payments' && (
+            <PaymentsView
+              payments={payments}
+              onResendReceipt={handleResendReceipt}
+              busyId={busyId}
+            />
+          )}
+
+          {activeSection === 'projects' && (
+            <ProjectsView
+              projects={projects}
+              enquiries={enquiries}
+              teamMembers={teamMembers}
+              adminToken={adminToken}
+              selectedProject={selectedProject}
+              onSelectProject={(proj) => setSelectedProject(proj)}
+              onRefresh={() => fetchDashboardData()}
+              onNotify={showNotice}
+            />
+          )}
+
+          {activeSection === 'notifications' && (
+            <NotificationsView
+              notifications={notifications}
+              emails={emails}
+              onMarkRead={handleMarkNotificationRead}
+              onMarkAllRead={handleMarkAllRead}
+            />
+          )}
+
+          {activeSection === 'services-orders' && (
+            <ServicesOrdersView
+              enquiries={enquiries}
+              onInspectEnquiry={(item) => setInspectingEnquiry(item)}
+            />
+          )}
+
+          {activeSection === 'reports' && (
+            <ReportsAnalyticsView
+              enquiries={enquiries}
+              customers={customers}
+              payments={payments}
+              projects={projects}
+            />
+          )}
+
+          {activeSection === 'team' && (
+            <TeamAccessView
+              members={teamMembers}
+              currentRole={adminProfile.role}
+              adminToken={adminToken}
+              onRefresh={() => fetchDashboardData()}
+              onNotify={showNotice}
+            />
+          )}
+
+          {activeSection === 'settings' && (
+            <SettingsView
+              overview={overview}
+              adminToken={adminToken}
+              onNotify={showNotice}
+            />
+          )}
+        </main>
+      </div>
+
+      {/* Drawers & Detail Modals */}
+      {selectedCustomer && (
+        <CustomerProfileDrawer
+          customer={selectedCustomer}
+          onClose={() => setSelectedCustomerKey(null)}
+          onToggleStatus={(key, nextStatus) => void handleToggleCustomerStatus(key, nextStatus)}
+          onInspectEnquiry={(item) => {
+            setSelectedCustomerKey(null);
+            setInspectingEnquiry(item);
+          }}
+          onOpenProject={(proj) => {
+            setSelectedCustomerKey(null);
+            setActiveSection('projects');
+            setCustomerGroupOpen(true);
+            setSelectedProject(proj);
+          }}
+        />
       )}
-    </AnimatePresence>
+
+      {inspectingEnquiry && (
+        <EnquiryDetailDrawer
+          key={inspectingEnquiry.referenceId}
+          item={inspectingEnquiry}
+          adminToken={adminToken}
+          onClose={() => setInspectingEnquiry(null)}
+          onRefresh={() => fetchDashboardData()}
+          onNotify={showNotice}
+        />
+      )}
+
+      {managingQuotation && (
+        <QuotationDetailModal
+          key={managingQuotation.referenceId}
+          item={managingQuotation}
+          adminToken={adminToken}
+          onClose={() => setManagingQuotation(null)}
+          onRefresh={() => fetchDashboardData()}
+          onNotify={showNotice}
+        />
+      )}
+    </div>
   );
 }

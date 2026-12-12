@@ -781,3 +781,69 @@ end;
 $$;
 
 grant execute on function public.admin_delete_login(text, text) to anon, authenticated;
+
+-- ============================================================================
+-- Enterprise Admin Panel Extensions (Additive, Non-Breaking)
+-- ============================================================================
+
+alter table public.enquiries
+  add column if not exists enquiry_stage text not null default 'New',
+  add column if not exists quotation_stage text not null default 'Draft',
+  add column if not exists quotation_valid_until text,
+  add column if not exists quotation_description text,
+  add column if not exists razorpay_payment_link_id text,
+  add column if not exists razorpay_payment_link_url text;
+
+create table if not exists public.projects (
+  project_ref text primary key,
+  enquiry_reference_id text references public.enquiries(reference_id) on delete set null,
+  customer_name text not null,
+  customer_email text not null,
+  customer_phone text not null default '',
+  service text not null,
+  title text not null,
+  start_date text not null,
+  expected_completion_date text not null,
+  assigned_to text not null default 'Unassigned',
+  status text not null default 'Planning',
+  progress_percent integer not null default 0 check (progress_percent >= 0 and progress_percent <= 100),
+  updates jsonb not null default '[]'::jsonb,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create index if not exists projects_enquiry_ref_idx on public.projects (enquiry_reference_id);
+create index if not exists projects_customer_email_idx on public.projects (lower(customer_email));
+create index if not exists projects_status_idx on public.projects (status);
+alter table public.projects enable row level security;
+
+create table if not exists public.notifications (
+  id text primary key,
+  type text not null,
+  title text not null,
+  message text not null,
+  reference_id text,
+  customer_email text,
+  channel text not null default 'system',
+  email_sent boolean not null default false,
+  is_read boolean not null default false,
+  created_at timestamptz not null default now()
+);
+
+create index if not exists notifications_created_at_idx on public.notifications (created_at desc);
+create index if not exists notifications_is_read_idx on public.notifications (is_read);
+alter table public.notifications enable row level security;
+
+create table if not exists public.admin_team_members (
+  id text primary key,
+  name text not null,
+  email text not null unique,
+  role text not null default 'Operations Manager',
+  status text not null default 'active',
+  passcode_hash text,
+  created_at timestamptz not null default now(),
+  last_active_at timestamptz
+);
+
+alter table public.admin_team_members enable row level security;
+
